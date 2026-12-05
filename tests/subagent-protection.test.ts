@@ -261,7 +261,7 @@ test("unidentified task calls and ordinary synthetic text do not invent executio
         v1SubagentObservations([ordinaryMessage("parent", "user", "user", "ordinary report")]),
         [],
     )
-    const native = [
+    const v2Messages = [
         { id: "ordinary", type: "synthetic", text: "ordinary report", time: { created: 1 } },
         {
             id: "unknown",
@@ -271,7 +271,7 @@ test("unidentified task calls and ordinary synthetic text do not invent executio
             time: { created: 1 },
         },
     ] as V2SessionMessage[]
-    assert.deepEqual(reconcileSubagentExecutions([], v2SubagentObservations(native)), [])
+    assert.deepEqual(reconcileSubagentExecutions([], v2SubagentObservations(v2Messages)), [])
 })
 
 test("resume after termination creates a separate entry with its own report and references", () => {

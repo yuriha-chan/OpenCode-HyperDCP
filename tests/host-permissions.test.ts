@@ -5,7 +5,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import test, { type TestContext } from "node:test"
 import server from "../index"
-import nativeServerDefinition from "../server"
+import v2ServerDefinition from "../server"
 import { getSessionFilePath } from "../lib/paths"
 import { readHousekeepingDraft } from "../lib/state/housekeeping-draft-store"
 import type { SkillContext, WithParts } from "../lib/state"
@@ -80,7 +80,7 @@ interface V2HarnessOptions {
     assertError?: Error
 }
 
-function nativeToolCallMessage(
+function v2ToolCallMessage(
     _sessionID: string,
     messageID: string,
     callID: string,
@@ -129,14 +129,14 @@ function nativeToolCallMessage(
     }
 }
 
-let nativeFixtureCounter = 0
+let v2FixtureCounter = 0
 
 function nextV2FixtureSuffix(): string {
-    nativeFixtureCounter += 1
-    return String(nativeFixtureCounter)
+    v2FixtureCounter += 1
+    return String(v2FixtureCounter)
 }
 
-function nativeFixtureMessages(sessionID: string): WithParts[] {
+function v2FixtureMessages(sessionID: string): WithParts[] {
     return [
         ordinaryMessage(sessionID, "msg_source_1", "user", "Investigate the parser boundary."),
         ordinaryMessage(
@@ -150,7 +150,7 @@ function nativeFixtureMessages(sessionID: string): WithParts[] {
     ]
 }
 
-function nativeToolPart(part: any): V2Message {
+function v2ToolPart(part: any): V2Message {
     const state = part.state ?? {}
     const time: Record<string, number> = { created: state.time?.start ?? 1 }
     if (state.time?.end !== undefined) time.completed = state.time.end
@@ -212,7 +212,7 @@ function toV2History(messages: WithParts[]): V2Message[] {
             content: message.parts.flatMap((part) => {
                 if (part.type === "text") return [{ type: "text", text: part.text }]
                 if (part.type === "reasoning") return [{ type: "reasoning", text: part.text }]
-                if (part.type === "tool") return [nativeToolPart(part)]
+                if (part.type === "tool") return [v2ToolPart(part)]
                 return []
             }),
             time: { created },
@@ -220,7 +220,7 @@ function toV2History(messages: WithParts[]): V2Message[] {
     })
 }
 
-function nativeCompaction(
+function v2Compaction(
     status: "running" | "completed" | "failed",
     created: number,
 ): V2Message {
@@ -433,7 +433,7 @@ async function createV2Harness(t: TestContext, options: V2HarnessOptions) {
         skill: { list: listSkills },
         rpc: { register: rpcRegister },
     }
-    await nativeServerDefinition.setup(host as any)
+    await v2ServerDefinition.setup(host as any)
     const tool = (name: string) => definitions.find((definition) => definition.name === name)
     const requiredTool = (name: string) => {
         const definition = tool(name)
@@ -494,7 +494,7 @@ async function createV2Harness(t: TestContext, options: V2HarnessOptions) {
             progress,
         }
         const result = await definition.execute(input, toolContext)
-        assert.equal(typeof result, "object", `${name} must return a native Tool.Result`)
+        assert.equal(typeof result, "object", `${name} must return a host Tool.Result`)
         assert.equal(typeof result?.content, "string", `${name} must return textual content`)
         return name === "read_memo" ? result : result.content
     }
@@ -509,7 +509,7 @@ async function createV2Harness(t: TestContext, options: V2HarnessOptions) {
         })
     const requireGuard = () => {
         const callback = toolHooks.get("execute.before")
-        assert.ok(callback, "native execute.before guard must be registered")
+        assert.ok(callback, "v2 execute.before guard must be registered")
         return callback
     }
     const guard = async (event: {
@@ -540,7 +540,7 @@ async function createV2Harness(t: TestContext, options: V2HarnessOptions) {
         options: { stop?: readonly string[] }
     }) => {
         const callback = sessionHooks.get("context")
-        assert.ok(callback, "native session context hook must be registered")
+        assert.ok(callback, "v2 session context hook must be registered")
         request.sessionID ??= options.sessionID
         request.agent ??= options.agentID ?? "assistant"
         request.model ??= { providerID: "test", id: "test" }
@@ -571,7 +571,7 @@ async function createV2Harness(t: TestContext, options: V2HarnessOptions) {
         requireGuard,
         async afterTool(event: Record<string, unknown>) {
             const callback = toolHooks.get("execute.after")
-            assert.ok(callback, "native skill execute.after must be registered")
+            assert.ok(callback, "host skill execute.after must be registered")
             return callback({
                 sessionID: options.sessionID,
                 messageID: "msg_skill_load",
@@ -614,7 +614,7 @@ async function createV2Harness(t: TestContext, options: V2HarnessOptions) {
             const sessionID = callOptions.sessionID ?? options.sessionID
             const messages = histories.get(sessionID) ?? []
             messages.push(
-                nativeToolCallMessage(sessionID, messageID, callID, name, input, callOptions),
+                v2ToolCallMessage(sessionID, messageID, callID, name, input, callOptions),
             )
             histories.set(sessionID, messages)
         },
@@ -653,9 +653,9 @@ test("v2 subagent context observes running executions, persists steering and inj
     for (const [id, call] of [["msg_child_start", "call_start"], ["msg_child_steer", "call_steer"]]) {
         history.push({ id, sessionID: h.sessionID, type: "assistant", time: { created: 1 }, agent: "build", model: { id: "test", providerID: "test" }, content: [{ type: "tool", id: call, name: "subagent", time: { created: 1 }, state: { status: "completed", input: { description: "Investigate parser", prompt: "Check records", sessionID: "child-running" }, content: [{ type: "text", text: "Running" }], metadata: { sessionID: "child-running", status: "running" } } }] } as any)
     }
-    const native = await createV2Harness(t, { root: h.root, sessionID: h.sessionID, contextMessages: history })
+    const v2Harness = await createV2Harness(t, { root: h.root, sessionID: h.sessionID, contextMessages: history })
     const request = { sessionID: h.sessionID, messages: [{ id: h.history[0]!.info.id, role: "user", content: [{ type: "text", text: "Continue" }] }], options: {} }
-    await native.projectContext(request)
+    await v2Harness.projectContext(request)
     const skillIndex = request.messages.findIndex(message => message.role === "tool")
     assert.ok(skillIndex >= 0)
     assert.match(JSON.stringify(request.messages[skillIndex + 1]), /session: child-running/)
@@ -664,7 +664,7 @@ test("v2 subagent context observes running executions, persists steering and inj
     assert.equal(entries.length, 1)
     assert.equal(entries[0].callingMessageId, "msg_child_start")
     assert.deepEqual(entries[0].steeringMessages, [{ messageId: "msg_child_steer", callId: "call_steer" }])
-    await native.projectContext(request)
+    await v2Harness.projectContext(request)
     assert.equal(request.messages.filter(message => JSON.stringify(message).includes("session: child-running")).length, 1)
 })
 
@@ -682,7 +682,7 @@ test("v1 subagent context persists delivered foreground reports without child re
     for (const call of h.client.session.messages.mock.calls) assert.deepEqual(call.arguments[0], { path: { id: h.sessionID } })
 })
 
-test("v2 protected skill context inserts paired records after memo without changing native arguments", async (t) => {
+test("v2 protected skill context inserts paired records after memo without changing host arguments", async (t) => {
     const h = await createHousekeepingHarness(t)
     await seedCommittedMemo(h, { action: "append", textItems: ["Retain the constraint."] })
     const file = getSessionFilePath(h.sessionID)
@@ -690,11 +690,11 @@ test("v2 protected skill context inserts paired records after memo without chang
     const record = { name: "Report", callId: "call_original", input: { id: "report", force: true }, title: "Report", output: "Use concrete evidence.", metadata: { name: "Report" } }
     persisted.protectedSkills = [record]
     await writeFile(file, JSON.stringify(persisted))
-    const native = await createV2Harness(t, { root: h.root, sessionID: h.sessionID, contextMessages: toV2History(h.history) })
+    const v2Harness = await createV2Harness(t, { root: h.root, sessionID: h.sessionID, contextMessages: toV2History(h.history) })
     const source = [{ id: h.history[0]!.info.id, role: "user", content: [{ type: "text", text: "Continue" }] }]
     const original = structuredClone(source)
     const request = { sessionID: h.sessionID, messages: source, options: {} }
-    await native.projectContext(request)
+    await v2Harness.projectContext(request)
     assert.equal(request.messages[0]!.id, "msg_dcp_memo")
     const callMessage = request.messages[1] as any
     const resultMessage = request.messages[2] as any
@@ -707,7 +707,7 @@ test("v2 protected skill context inserts paired records after memo without chang
     assert.deepEqual(resultMessage.content[0].result, { type: "text", value: record.output })
     assert.deepEqual(source, original)
     const pair = structuredClone(request.messages.slice(1, 3))
-    await native.projectContext(request)
+    await v2Harness.projectContext(request)
     assert.deepEqual(request.messages.slice(1, 3), pair)
     assert.equal(request.messages.filter((message) => message.role === "tool").length, 1)
 })
@@ -720,9 +720,9 @@ test("v2 protected skill context excludes loaded-only records and requires a use
     const record = { name: "Report", callId: "call_original", input: { id: "report" }, title: "Report", output: "Use concrete evidence.", metadata: {} }
     persisted.loadedSkills = [record]
     await writeFile(file, JSON.stringify(persisted))
-    const native = await createV2Harness(t, { root: h.root, sessionID: h.sessionID, contextMessages: toV2History(h.history) })
+    const v2Harness = await createV2Harness(t, { root: h.root, sessionID: h.sessionID, contextMessages: toV2History(h.history) })
     const request = { sessionID: h.sessionID, messages: [{ role: "user", content: [{ type: "text", text: "Continue" }] }], options: {} }
-    await native.projectContext(request)
+    await v2Harness.projectContext(request)
     assert.doesNotMatch(JSON.stringify(request.messages), /Use concrete evidence/)
     persisted.protectedSkills = [record]
     await writeFile(file, JSON.stringify(persisted))
@@ -735,45 +735,45 @@ test("v2 protected skill context excludes loaded-only records and requires a use
 test("v2 skill reload connects duplicate and force policy without replacing the host executor", async (t) => {
     const h = await createHousekeepingHarness(t)
     await h.render()
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root, sessionID: h.sessionID, contextMessages: toV2History(h.history),
         skills: [{ id: "report", name: "Report" }],
     })
-    const definition = native.requiredTool("skill")
+    const definition = v2Harness.requiredTool("skill")
     assert.deepEqual(definition.input.required, ["id"])
     assert.equal(definition.input.properties.id.type, "string")
     assert.equal(definition.input.properties.force.type, "boolean")
-    assert.equal(definition.execute, native.hostSkillExecute)
+    assert.equal(definition.execute, v2Harness.hostSkillExecute)
     const input = { id: "report" }
-    await native.guard({ tool: "skill", input })
-    await native.afterTool({ tool: "skill", input, status: "completed", result: {
+    await v2Harness.guard({ tool: "skill", input })
+    await v2Harness.afterTool({ tool: "skill", input, status: "completed", result: {
         content: "Report body", metadata: { name: "Report", directory: "/skills/report" },
     } })
-    await assert.rejects(native.guard({ tool: "skill", input }), /Skill "Report" is already loaded.*force=true/)
+    await assert.rejects(v2Harness.guard({ tool: "skill", input }), /Skill "Report" is already loaded.*force=true/)
     assert.equal(JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8")).loadedSkills.length, 1)
-    await native.guard({ tool: "skill", input: { id: "report", force: true } })
+    await v2Harness.guard({ tool: "skill", input: { id: "report", force: true } })
     assert.deepEqual(JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8")).loadedSkills, [])
-    await native.afterTool({ tool: "skill", input: { id: "report", force: true }, status: "error", error: new Error("Reload failed") })
+    await v2Harness.afterTool({ tool: "skill", input: { id: "report", force: true }, status: "error", error: new Error("Reload failed") })
     assert.deepEqual(JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8")).loadedSkills, [])
-    assert.deepEqual(native.listSkills.mock.calls[0]!.arguments, [{ location: { directory: h.root } }])
+    assert.deepEqual(v2Harness.listSkills.mock.calls[0]!.arguments, [{ location: { directory: h.root } }])
     assert.deepEqual(input, { id: "report" })
 })
 
 test("v2 skill reload leaves unknown ids to the host and propagates inventory failures", async (t) => {
     const h = await createHousekeepingHarness(t)
-    const native = await createV2Harness(t, { root: h.root, sessionID: h.sessionID, skills: [] })
-    await native.guard({ tool: "skill", input: { id: "missing" } })
-    assert.equal(native.listSkills.mock.callCount(), 1)
+    const v2Harness = await createV2Harness(t, { root: h.root, sessionID: h.sessionID, skills: [] })
+    await v2Harness.guard({ tool: "skill", input: { id: "missing" } })
+    assert.equal(v2Harness.listSkills.mock.callCount(), 1)
     const broken = await createV2Harness(t, {
         root: h.root, sessionID: h.sessionID, skills: [], skillListError: new Error("Skill inventory unavailable"),
     })
     await assert.rejects(broken.guard({ tool: "skill", input: { id: "report" } }), /Skill inventory unavailable/)
 })
 
-test("v2 skill load records native results and retains native arguments for unload", async (t) => {
+test("v2 skill load records host results and retains host arguments for unload", async (t) => {
     const h = await createHousekeepingHarness(t)
     await h.render()
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root, sessionID: h.sessionID, contextMessages: toV2History(h.history),
     })
     const input = { id: "report" }
@@ -783,28 +783,28 @@ test("v2 skill load records native results and retains native arguments for unlo
         metadata: { name: "Report", directory: "/skills/report" },
     }
     const original = structuredClone({ input, result })
-    await native.afterTool({ tool: "skill", input, status: "completed", result })
+    await v2Harness.afterTool({ tool: "skill", input, status: "completed", result })
     const persisted = JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8"))
     assert.deepEqual(persisted.loadedSkills, [{
         name: "Report", callId: "call_skill_load", input: { id: "report" },
         title: "Report", output: result.content, metadata: result.metadata,
     }])
     assert.deepEqual({ input, result }, original)
-    assert.equal(await native.execute("unload_skill", { name: "Report" }), 'Unloaded skill "Report".')
+    assert.equal(await v2Harness.execute("unload_skill", { name: "Report" }), 'Unloaded skill "Report".')
     assert.deepEqual(JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8")).loadedSkills, [])
 })
 
 test("v2 skill load ignores failed and unrelated events and rejects malformed successful results", async (t) => {
     const h = await createHousekeepingHarness(t)
     await h.render()
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root, sessionID: h.sessionID, contextMessages: toV2History(h.history),
     })
-    await native.afterTool({ tool: "skill", input: { id: "report" }, status: "error", error: new Error("Load failed") })
-    await native.afterTool({ tool: "read", input: {}, status: "completed", result: { content: "Other output" } })
-    assert.equal(native.get.mock.callCount(), 0)
-    assert.equal(native.context.mock.callCount(), 0)
-    await assert.rejects(native.afterTool({
+    await v2Harness.afterTool({ tool: "skill", input: { id: "report" }, status: "error", error: new Error("Load failed") })
+    await v2Harness.afterTool({ tool: "read", input: {}, status: "completed", result: { content: "Other output" } })
+    assert.equal(v2Harness.get.mock.callCount(), 0)
+    assert.equal(v2Harness.context.mock.callCount(), 0)
+    await assert.rejects(v2Harness.afterTool({
         tool: "skill", input: { id: "report" }, status: "completed",
         result: { content: "Body without a skill name", metadata: {} },
     }), /skill name.*non-empty string/)
@@ -813,7 +813,7 @@ test("v2 skill load ignores failed and unrelated events and rejects malformed su
 
 test("v2 unload_skill connects shared loaded-skill persistence", async (t) => {
     const sessionID = `ses_unload_wiring_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     await h.render()
     await createSkillExecuteAfterHandler(h.ctx)(
         { tool: "skill", sessionID: h.sessionID, callID: "call_load_parser", args: { name: "parser" } },
@@ -821,35 +821,35 @@ test("v2 unload_skill connects shared loaded-skill persistence", async (t) => {
     )
     const before = JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8"))
     assert.equal(before.loadedSkills[0].name, "parser")
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root, sessionID: h.sessionID, contextMessages: toV2History(h.history),
     })
-    const definition = native.requiredTool("unload_skill")
+    const definition = v2Harness.requiredTool("unload_skill")
     assert.equal(definition.options.codemode, false)
     assert.deepEqual(definition.input.required, ["name"])
     assert.equal(definition.input.properties.name.type, "string")
     assert.equal(definition.input.additionalProperties, false)
-    await assert.rejects(native.execute("unload_skill", { name: "" }), /non-empty string/)
-    assert.equal(await native.execute("unload_skill", { name: "parser" }), 'Unloaded skill "parser".')
+    await assert.rejects(v2Harness.execute("unload_skill", { name: "" }), /non-empty string/)
+    assert.equal(await v2Harness.execute("unload_skill", { name: "parser" }), 'Unloaded skill "parser".')
     const after = JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8"))
     assert.deepEqual(after.loadedSkills, [])
     assert.deepEqual(after.protectedSkills, before.protectedSkills)
-    await assert.rejects(native.execute("unload_skill", { name: "parser" }), /not loaded/)
+    await assert.rejects(v2Harness.execute("unload_skill", { name: "parser" }), /not loaded/)
     assert.deepEqual(JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8")).loadedSkills, [])
 })
 
-test("v2 unload_skill checks native permission before session reads", async (t) => {
+test("v2 unload_skill checks v2 permission before session reads", async (t) => {
     const h = await createHousekeepingHarness(t)
-    const native = await createV2Harness(t, { root: h.root, sessionID: h.sessionID })
-    native.requiredTool("unload_skill")
-    native.setAssertError(new Error("Unload permission rejected"))
-    await assert.rejects(native.execute("unload_skill", { name: "parser" }, {
+    const v2Harness = await createV2Harness(t, { root: h.root, sessionID: h.sessionID })
+    v2Harness.requiredTool("unload_skill")
+    v2Harness.setAssertError(new Error("Unload permission rejected"))
+    await assert.rejects(v2Harness.execute("unload_skill", { name: "parser" }, {
         messageID: "msg_unload_denied", callID: "call_unload_denied",
     }), /Unload permission rejected/)
-    assert.equal(native.get.mock.callCount(), 0)
-    assert.equal(native.context.mock.callCount(), 0)
-    assert.equal(native.assertPermission.mock.calls[0]!.arguments[0].action, "unload_skill")
-    assert.deepEqual(native.assertPermission.mock.calls[0]!.arguments[0].source, {
+    assert.equal(v2Harness.get.mock.callCount(), 0)
+    assert.equal(v2Harness.context.mock.callCount(), 0)
+    assert.equal(v2Harness.assertPermission.mock.calls[0]!.arguments[0].action, "unload_skill")
+    assert.deepEqual(v2Harness.assertPermission.mock.calls[0]!.arguments[0].source, {
         type: "tool", messageID: "msg_unload_denied", id: "call_unload_denied",
     })
 })
@@ -857,30 +857,30 @@ test("v2 unload_skill checks native permission before session reads", async (t) 
 for (const mode of ["message", "range"] as const) {
     test(`v2 compress wires ${mode} mode to staged DCP blocks`, async (t) => {
         const sessionID = `ses_compress_wiring_${randomUUID()}`
-        const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
-        const native = await createV2Harness(t, {
+        const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
+        const v2Harness = await createV2Harness(t, {
             root: h.root,
             sessionID: h.sessionID,
             contextMessages: toV2History(h.history),
             compressMode: mode,
         })
-        const definition = native.requiredTool("compress")
-        assert.equal(native.definitions.filter((entry) => entry.name === "compress").length, 1)
+        const definition = v2Harness.requiredTool("compress")
+        assert.equal(v2Harness.definitions.filter((entry) => entry.name === "compress").length, 1)
         assert.equal(definition.options.codemode, false)
         assert.deepEqual([...definition.input.required].sort(), ["content", "topic"])
         const item = definition.input.properties.content.items
         assert.deepEqual([...item.required].sort(), mode === "message"
             ? ["messageId", "summary", "topic"] : ["endId", "startId", "summary"])
-        native.appendToolCall("msg_wiring_enter", "call_wiring_enter", "enter_housekeeping", {}, { status: "running" })
-        await native.execute("enter_housekeeping", {}, { messageID: "msg_wiring_enter", callID: "call_wiring_enter" })
+        v2Harness.appendToolCall("msg_wiring_enter", "call_wiring_enter", "enter_housekeeping", {}, { status: "running" })
+        await v2Harness.execute("enter_housekeeping", {}, { messageID: "msg_wiring_enter", callID: "call_wiring_enter" })
         const input = {
             topic: "Parser investigation",
             content: mode === "message"
                 ? [{ messageId: "m0002", topic: "Parser finding", summary: "The parser accepts empty records." }]
                 : [{ startId: "m0001", endId: "m0002", summary: "The parser accepts empty records." }],
         }
-        native.appendToolCall("msg_wiring_compress", "call_wiring_compress", "compress", input, { status: "running" })
-        const result = await native.execute("compress", input, { messageID: "msg_wiring_compress", callID: "call_wiring_compress" })
+        v2Harness.appendToolCall("msg_wiring_compress", "call_wiring_compress", "compress", input, { status: "running" })
+        const result = await v2Harness.execute("compress", input, { messageID: "msg_wiring_compress", callID: "call_wiring_compress" })
         assert.match(result, /Staged/)
         const persisted = JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8"))
         const draft = await readHousekeepingDraft(h.sessionID, persisted.housekeeping.draftRef)
@@ -892,26 +892,26 @@ for (const mode of ["message", "range"] as const) {
         assert.equal(blocks[0]!.compressMessageId, "msg_wiring_compress")
         assert.equal(blocks[0]!.compressCallId, "call_wiring_compress")
         assert.equal(persisted.housekeeping.operationRecords.at(-1).callId, "call_wiring_compress")
-        assert.ok(native.progress.mock.calls.some((call) => typeof call.arguments[0]?.title === "string"))
+        assert.ok(v2Harness.progress.mock.calls.some((call) => typeof call.arguments[0]?.title === "string"))
         assert.equal(Object.keys(persisted.prune.messages.blocksById).length, 0)
     })
 }
 
-test("v2 compress checks native permission before session reads", async (t) => {
+test("v2 compress checks v2 permission before session reads", async (t) => {
     const h = await createHousekeepingHarness(t)
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         compressMode: "range",
         assertError: new Error("compression denied"),
     })
-    native.requiredTool("compress")
-    await assert.rejects(native.execute("compress", {}, {
+    v2Harness.requiredTool("compress")
+    await assert.rejects(v2Harness.execute("compress", {}, {
         messageID: "msg_compress_denied", callID: "call_compress_denied",
     }), /compression denied/)
-    assert.equal(native.context.mock.callCount(), 0)
-    assert.equal(native.get.mock.callCount(), 0)
-    assert.deepEqual(native.assertPermission.mock.calls[0]?.arguments, [{
+    assert.equal(v2Harness.context.mock.callCount(), 0)
+    assert.equal(v2Harness.get.mock.callCount(), 0)
+    assert.deepEqual(v2Harness.assertPermission.mock.calls[0]?.arguments, [{
         sessionID: h.sessionID, agent: "assistant", action: "compress", resources: ["*"],
         source: { type: "tool", messageID: "msg_compress_denied", id: "call_compress_denied" },
     }])
@@ -1064,10 +1064,10 @@ async function seedVersionedSummaryFixture(
 
 test("v2 message references allocate only selected sources and annotate split tool results", async (t) => {
     const sessionID = `ses_refs_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(`ses_fixture_${randomUUID()}`) })
-    const native = await createV2Harness(t, {
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(`ses_fixture_${randomUUID()}`) })
+    const v2Harness = await createV2Harness(t, {
         root: h.root, sessionID,
-        contextMessages: toV2History(nativeFixtureMessages(sessionID)),
+        contextMessages: toV2History(v2FixtureMessages(sessionID)),
     })
     const source = [
         { id: "msg_source_3", role: "user", content: [{ type: "text", text: "Selected user" }] },
@@ -1076,7 +1076,7 @@ test("v2 message references allocate only selected sources and annotate split to
     ]
     const before = structuredClone(source)
     const request = { sessionID, messages: source, options: {} }
-    await native.projectContext(request)
+    await v2Harness.projectContext(request)
     assert.match(JSON.stringify(request.messages[0]), /m0001/)
     assert.match(JSON.stringify(request.messages[2]), /m0002/)
     assert.deepEqual(request.messages[1], source[1])
@@ -1085,7 +1085,7 @@ test("v2 message references allocate only selected sources and annotate split to
     assert.doesNotMatch(JSON.stringify(persisted.messageIds), /msg_source_1|msg_source_2/)
     assert.match(JSON.stringify(persisted.messageIds), /msg_source_3/)
     const replay = { sessionID, messages: structuredClone(source), options: {} }
-    await native.projectContext(replay)
+    await v2Harness.projectContext(replay)
     assert.deepEqual(replay.messages, request.messages)
 })
 
@@ -1093,13 +1093,13 @@ for (const compressMode of ["message", "range"] as const) {
     test(`v2 message priorities connect shared policy in ${compressMode} mode`, async (t) => {
         const sessionID = `ses_priorities_${randomUUID()}`
         const h = await createHousekeepingHarness(t, {
-            messages: nativeFixtureMessages(`ses_fixture_${randomUUID()}`),
+            messages: v2FixtureMessages(`ses_fixture_${randomUUID()}`),
         })
-        const native = await createV2Harness(t, {
+        const v2Harness = await createV2Harness(t, {
             root: h.root,
             sessionID,
             compressMode,
-            contextMessages: toV2History(nativeFixtureMessages(sessionID)),
+            contextMessages: toV2History(v2FixtureMessages(sessionID)),
         })
         const source = [
             { id: "msg_source_3", role: "user", content: [{ type: "text", text: "Selected user" }] },
@@ -1108,7 +1108,7 @@ for (const compressMode of ["message", "range"] as const) {
         ]
         const before = structuredClone(source)
         const request = { sessionID, messages: source, options: {} }
-        await native.projectContext(request)
+        await v2Harness.projectContext(request)
         for (const index of [0, 2]) {
             if (compressMode === "message") assert.match(JSON.stringify(request.messages[index]), /priority=\\"low\\"/)
             else assert.doesNotMatch(JSON.stringify(request.messages[index]), /priority=/)
@@ -1120,15 +1120,15 @@ for (const compressMode of ["message", "range"] as const) {
 for (const limit of [1000, 2000, undefined]) {
     test(`v2 model context limit connects percentage nudge policy for ${limit ?? "missing model"}`, async (t) => {
         const sessionID = `ses_model_limit_${randomUUID()}`
-        const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(`ses_fixture_${randomUUID()}`) })
+        const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(`ses_fixture_${randomUUID()}`) })
         const directory = join(h.root, ".opencode", "dcp-prompts", "overrides")
         await mkdir(directory, { recursive: true })
         await writeFile(join(directory, "context-limit-nudge.md"), "Close the parser work before continuing.")
-        const history = toV2History(nativeFixtureMessages(sessionID))
+        const history = toV2History(v2FixtureMessages(sessionID))
         history.find((message) => message.id === "msg_source_2")!.tokens = {
             input: 500, output: 100, reasoning: 0, cache: { read: 0, write: 0 },
         }
-        const native = await createV2Harness(t, {
+        const v2Harness = await createV2Harness(t, {
             root: h.root, sessionID, contextMessages: history, customPrompts: true,
             nudgeForce: "strong", maxContextLimit: "50%",
             models: [
@@ -1141,10 +1141,10 @@ for (const limit of [1000, 2000, undefined]) {
             { id: "msg_source_2", role: "assistant", content: [{ type: "text", text: "Assistant reply" }] },
             { id: "msg_source_3", role: "user", content: [{ type: "text", text: "Next user" }] },
         ], options: {} }
-        await native.projectContext(request)
+        await v2Harness.projectContext(request)
         if (limit === 1000) assert.match(JSON.stringify(request.messages), /Close the parser work before continuing/)
         else assert.doesNotMatch(JSON.stringify(request.messages), /Close the parser work before continuing/)
-        assert.deepEqual(native.host.model.list.mock.calls[0]?.arguments, [{ location: { directory: h.root } }])
+        assert.deepEqual(v2Harness.host.model.list.mock.calls[0]?.arguments, [{ location: { directory: h.root } }])
     })
 }
 
@@ -1152,17 +1152,17 @@ for (const variant of ["strong", "soft", "manual", "denied"] as const) {
     test(`v2 nudges connect shared turn policy in ${variant} mode`, async (t) => {
         const sessionID = `ses_nudges_${randomUUID()}`
         const h = await createHousekeepingHarness(t, {
-            messages: nativeFixtureMessages(`ses_fixture_${randomUUID()}`),
+            messages: v2FixtureMessages(`ses_fixture_${randomUUID()}`),
         })
         const overrideDirectory = join(h.root, ".opencode", "dcp-prompts", "overrides")
         await mkdir(overrideDirectory, { recursive: true })
         await writeFile(join(overrideDirectory, "turn-nudge.md"), "Remember the closed parser work.")
-        const native = await createV2Harness(t, {
+        const v2Harness = await createV2Harness(t, {
             root: h.root, sessionID, customPrompts: true,
             nudgeForce: variant === "soft" ? "soft" : "strong",
             manualModeEnabled: variant === "manual",
             compressPermission: variant === "denied" ? "deny" : "allow",
-            contextMessages: toV2History(nativeFixtureMessages(sessionID)),
+            contextMessages: toV2History(v2FixtureMessages(sessionID)),
         })
         const source = [
             { id: "msg_source_1", role: "user", content: [{ type: "text", text: "First user" }] },
@@ -1172,7 +1172,7 @@ for (const variant of ["strong", "soft", "manual", "denied"] as const) {
         ]
         const before = structuredClone(source)
         const request = { sessionID, messages: source, options: {} }
-        await native.projectContext(request)
+        await v2Harness.projectContext(request)
         const target = variant === "soft" ? 1 : 3
         if (variant === "strong" || variant === "soft") {
             assert.match(JSON.stringify(request.messages[target]), /Remember the closed parser work\./)
@@ -1182,7 +1182,7 @@ for (const variant of ["strong", "soft", "manual", "denied"] as const) {
         assert.deepEqual(assistant.content.find((part) => part.type === "tool-call"), before[1].content[0])
         assert.deepEqual(source, before)
         const replay = { sessionID, messages: structuredClone(request.messages), options: {} }
-        await native.projectContext(replay)
+        await v2Harness.projectContext(replay)
         assert.equal(
             JSON.stringify(replay.messages).match(/Remember the closed parser work\./g)?.length ?? 0,
             variant === "strong" || variant === "soft" ? 1 : 0,
@@ -1192,7 +1192,7 @@ for (const variant of ["strong", "soft", "manual", "denied"] as const) {
 
 test("v2 message references suppress annotation for denied compression and active housekeeping", async (t) => {
     const sessionID = `ses_refs_suppressed_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const source = [{ id: "msg_source_1", role: "user", content: [{ type: "text", text: "Keep user" }] }]
     const denied = await createV2Harness(t, {
         root: h.root, sessionID, compressPermission: "deny", contextMessages: toV2History(h.history),
@@ -1209,13 +1209,13 @@ test("v2 message references suppress annotation for denied compression and activ
 
 test("v2 block projection replaces committed coverage and keeps split tool results paired", async (t) => {
     const sessionID = `ses_projection_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     await seedCommittedMemo(h, { action: "append", textItems: ["Keep the final constraint."] })
     const contextMessages = await seedVersionedSummaryFixture(h, {
         original: "Original findings.",
         committedRewrites: ["Selected committed findings."],
     })
-    const native = await createV2Harness(t, { root: h.root, sessionID, contextMessages })
+    const v2Harness = await createV2Harness(t, { root: h.root, sessionID, contextMessages })
     const source = [
         { id: "msg_source_1", role: "user", content: [{ type: "text", text: "Original user text" }] },
         { id: "msg_source_2", role: "assistant", content: [
@@ -1229,7 +1229,7 @@ test("v2 block projection replaces committed coverage and keeps split tool resul
     ]
     const before = structuredClone(source)
     const request = { sessionID, messages: source, options: {} }
-    await native.projectContext(request)
+    await v2Harness.projectContext(request)
     assert.equal(request.messages.length, 5)
     assert.equal(request.messages[0].role, "user")
     assert.deepEqual(request.messages[0].content, [{ type: "text", text: wrapCompressedSummary(1, "Selected committed findings.", "m0001-m0002") }])
@@ -1245,11 +1245,11 @@ test("v2 block projection replaces committed coverage and keeps split tool resul
 
 test("v2 block projection keeps draft rewrites private and requires a selected anchor", async (t) => {
     const sessionID = `ses_projection_draft_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const contextMessages = await seedVersionedSummaryFixture(h, {
         original: "Committed summary.", stagedRewrite: "Private draft summary.",
     })
-    const native = await createV2Harness(t, { root: h.root, sessionID, contextMessages })
+    const v2Harness = await createV2Harness(t, { root: h.root, sessionID, contextMessages })
     const source = [
         { id: "msg_source_1", role: "user", content: [{ type: "text", text: "First" }] },
         { id: "msg_source_2", role: "assistant", content: [{ type: "text", text: "Second" }] },
@@ -1257,11 +1257,11 @@ test("v2 block projection keeps draft rewrites private and requires a selected a
     ]
     const committed = await persistedBlock(sessionID)
     const request = { sessionID, messages: source, options: {} }
-    await native.projectContext(request)
+    await v2Harness.projectContext(request)
     assert.deepEqual(request.messages[0].content, [{ type: "text", text: committed.summary }])
     assert.doesNotMatch(JSON.stringify(request), /Private draft summary/)
     const noAnchor = { sessionID, messages: [source[2]], options: {} }
-    await native.projectContext(noAnchor)
+    await v2Harness.projectContext(noAnchor)
     assert.deepEqual(noAnchor.messages, [source[2]])
 })
 
@@ -1366,7 +1366,7 @@ test("initially denied compression does not publish an entry tool that enables m
     assert.equal(hooks.tool?.save_summary, undefined)
 })
 
-test("server definition hook adds force to the native skill schema without altering native inputs", async (t) => {
+test("server definition hook adds force to the host skill schema without altering host inputs", async (t) => {
     const { hooks } = await createServerHooks(t)
     const define = hooks["tool.definition"] as any
     assert.equal(typeof define, "function")
@@ -1402,7 +1402,7 @@ test("server definition hook adds force to the native skill schema without alter
     assert.deepEqual(unrelated, snapshot)
 })
 
-test("server skill lifecycle persists a load and rejects a duplicate before the native runner", async (t) => {
+test("server skill lifecycle persists a load and rejects a duplicate before the host runner", async (t) => {
     const { h, hooks } = await createServerHooks(t)
     const before = hooks["tool.execute.before"]!
     const after = hooks["tool.execute.after"]
@@ -1410,12 +1410,12 @@ test("server skill lifecycle persists a load and rejects a duplicate before the 
     assert.equal(typeof hooks.tool?.unload_skill?.execute, "function")
 
     const args = { name: "demo" }
-    let nativeCalls = 0
+    let hostCalls = 0
     await before({ tool: "skill", sessionID: h.sessionID, callID: "load-demo" }, { args })
     assert.deepEqual((await readPersistedSkillState(h)).loadedSkills, [])
 
-    const nativeResult = await (async () => {
-        nativeCalls += 1
+    const hostResult = await (async () => {
+        hostCalls += 1
         return {
             title: "Load demo",
             output: "Native skill body",
@@ -1425,13 +1425,13 @@ test("server skill lifecycle persists a load and rejects a duplicate before the 
     await after!(
         { tool: "skill", sessionID: h.sessionID, callID: "load-demo", args },
         {
-            title: nativeResult.title,
-            output: nativeResult.output,
-            metadata: nativeResult.metadata,
+            title: hostResult.title,
+            output: hostResult.output,
+            metadata: hostResult.metadata,
         },
     )
 
-    assert.equal(nativeCalls, 1)
+    assert.equal(hostCalls, 1)
     const persisted = await readPersistedSkillState(h)
     assert.deepEqual(
         persisted.loadedSkills.map((record) => record.name),
@@ -1448,7 +1448,7 @@ test("server skill lifecycle persists a load and rejects a duplicate before the 
         ),
         /already|loaded|force/i,
     )
-    assert.equal(nativeCalls, 1)
+    assert.equal(hostCalls, 1)
 
     const status = await hooks.tool!.unload_skill!.execute(
         { name: "demo" } as any,
@@ -1461,7 +1461,7 @@ test("server skill lifecycle persists a load and rejects a duplicate before the 
     assert.deepEqual(afterUnload.protectedSkills, [])
 })
 
-test("server composes the housekeeping guard before the native skill lifecycle", async (t) => {
+test("server composes the housekeeping guard before the host skill lifecycle", async (t) => {
     const { h, hooks } = await createServerHooks(t)
     const before = hooks["tool.execute.before"]!
     const after = hooks["tool.execute.after"]
@@ -1531,7 +1531,7 @@ test("server registers unload_skill and uses the existing default allow conventi
 })
 
 for (const permission of ["ask", "deny"]) {
-    test(`server preserves explicit ${permission} permission for unload_skill and native skill`, async (t) => {
+    test(`server preserves explicit ${permission} permission for unload_skill and host skill`, async (t) => {
         const { hooks } = await createServerHooks(t)
         assert.equal(typeof hooks.tool?.unload_skill?.execute, "function")
 
@@ -1542,7 +1542,7 @@ for (const permission of ["ask", "deny"]) {
     })
 }
 
-test("denied compression omits unload_skill while keeping native lifecycle hooks and host skill permission", async (t) => {
+test("denied compression omits unload_skill while keeping host lifecycle hooks and host skill permission", async (t) => {
     const { hooks } = await createServerHooks(t, "deny")
     assert.equal(hooks.tool?.unload_skill, undefined)
     assert.equal(typeof hooks["tool.definition"], "function")
@@ -1652,9 +1652,9 @@ test("explicit permission detection works without Object.hasOwn", () => {
     }
 })
 
-test("enabled native setup registers a directly usable read_memo with native identity and permission", async (t) => {
+test("enabled v2 setup registers a directly usable read_memo with v2 identity and permission", async (t) => {
     const sessionID = `ses_native_read_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     await seedCommittedMemo(h, {
         action: "append",
         topics: [
@@ -1665,7 +1665,7 @@ test("enabled native setup registers a directly usable read_memo with native ide
             },
         ],
     })
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
@@ -1676,43 +1676,43 @@ test("enabled native setup registers a directly usable read_memo with native ide
         },
     })
 
-    const definition = native.tool("read_memo")
+    const definition = v2Harness.tool("read_memo")
     assert.ok(definition, "read_memo must be registered")
     assert.equal(definition.input?.type, "object")
     assert.equal(definition.options?.codemode, false)
 
-    const result = await native.readMemo(
+    const result = await v2Harness.readMemo(
         {},
         { messageID: "msg_read_1", callID: "call_read_1" },
     )
     assert.equal(typeof result.content, "string")
     assert.equal(result.content, "# Plan\nKeep parser boundary.\n## Nested\nUse documented API.")
 
-    assert.ok(native.context.mock.callCount() > 0)
-    for (const call of native.context.mock.calls)
+    assert.ok(v2Harness.context.mock.callCount() > 0)
+    for (const call of v2Harness.context.mock.calls)
         assert.deepEqual(call.arguments[0], { sessionID: h.sessionID })
-    assert.ok(native.get.mock.callCount() > 0)
-    for (const call of native.get.mock.calls)
+    assert.ok(v2Harness.get.mock.callCount() > 0)
+    for (const call of v2Harness.get.mock.calls)
         assert.deepEqual(call.arguments[0], { sessionID: h.sessionID })
-    assert.deepEqual(native.assertPermission.mock.calls.at(-1)?.arguments[0], {
+    assert.deepEqual(v2Harness.assertPermission.mock.calls.at(-1)?.arguments[0], {
         sessionID: h.sessionID,
         agent: "assistant",
         action: "read_memo",
         resources: ["*"],
         source: { type: "tool", messageID: "msg_read_1", id: "call_read_1" },
     })
-    assert.equal("prompt" in native.host.session, false)
-    assert.equal("generate" in native.host.session, false)
+    assert.equal("prompt" in v2Harness.host.session, false)
+    assert.equal("generate" in v2Harness.host.session, false)
 })
 
-test("empty native memo stays empty across sessions, simultaneous reads and separate setups", async (t) => {
+test("empty v2 memo stays empty across sessions, simultaneous reads and separate setups", async (t) => {
     const emptySessionID = `ses_native_empty_${randomUUID()}`
     const empty = await createHousekeepingHarness(t, {
-        messages: nativeFixtureMessages(emptySessionID),
+        messages: v2FixtureMessages(emptySessionID),
     })
     const otherSessionID = `ses_native_other_${randomUUID()}`
     const other = await createHousekeepingHarness(t, {
-        messages: nativeFixtureMessages(otherSessionID),
+        messages: v2FixtureMessages(otherSessionID),
     })
     await seedCommittedMemo(other, { action: "append", textItems: ["Second session memo."] })
 
@@ -1742,9 +1742,9 @@ test("empty native memo stays empty across sessions, simultaneous reads and sepa
     assert.equal((await firstSetup.readMemo()).content, "(memo is empty)")
 })
 
-test("native read returns the staged memo from an active checkpoint and repeats unchanged", async (t) => {
+test("v2 read returns the staged memo from an active checkpoint and repeats unchanged", async (t) => {
     const sessionID = `ses_native_staged_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     await seedCommittedMemo(h, { action: "append", textItems: ["Committed memo."] })
     const suffix = nextV2FixtureSuffix()
     await h.run(
@@ -1768,39 +1768,39 @@ test("native read returns the staged memo from an active checkpoint and repeats 
                 part.name === "enter_housekeeping" &&
                 part.id === transaction.entryCallId,
         )
-    assert.ok(entryCall, "native history must include the active entry call")
+    assert.ok(entryCall, "v2 history must include the active entry call")
 
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
-    assert.ok(native.tool("read_memo"))
-    const first = await native.readMemo()
+    assert.ok(v2Harness.tool("read_memo"))
+    const first = await v2Harness.readMemo()
     assert.equal(first.content, "Committed memo.\nStaged memo.")
     assert.notEqual(first.content, "Committed memo.")
-    const secondRead = await native.readMemo()
+    const secondRead = await v2Harness.readMemo()
     assert.equal(secondRead.content, first.content)
 })
 
 for (const status of ["completed", "running", "failed"] as const) {
-    test(`native ${status} compaction keeps the staged memo while only completion resets summaries`, async (t) => {
+    test(`v2 ${status} compaction keeps the staged memo while only completion resets summaries`, async (t) => {
         const sessionID = `ses_native_compaction_${status}_${randomUUID()}`
         const h = await createHousekeepingHarness(t, {
-            messages: nativeFixtureMessages(sessionID),
+            messages: v2FixtureMessages(sessionID),
         })
         const baseHistory = await seedCompressedMemoFixture(h)
-        const native = await createV2Harness(t, {
+        const v2Harness = await createV2Harness(t, {
             root: h.root,
             sessionID: h.sessionID,
             contextMessages: baseHistory,
         })
-        assert.ok(native.tool("read_memo"))
-        assert.equal((await native.readMemo()).content, "Committed memo.\nStaged memo.")
+        assert.ok(v2Harness.tool("read_memo"))
+        assert.equal((await v2Harness.readMemo()).content, "Committed memo.\nStaged memo.")
 
-        const compaction = nativeCompaction(status, 100)
-        native.setContext(status === "completed" ? [compaction] : [...baseHistory, compaction])
-        const result = await native.readMemo()
+        const compaction = v2Compaction(status, 100)
+        v2Harness.setContext(status === "completed" ? [compaction] : [...baseHistory, compaction])
+        const result = await v2Harness.readMemo()
         assert.equal(result.content, "Committed memo.\nStaged memo.")
         assert.equal(
             await persistedBlockVersion(h.sessionID),
@@ -1809,70 +1809,70 @@ for (const status of ["completed", "running", "failed"] as const) {
     })
 }
 
-test("native history read failure rejects instead of returning a stale memo", async (t) => {
+test("v2 history read failure rejects instead of returning a stale memo", async (t) => {
     const sessionID = `ses_native_history_failure_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     await seedCommittedMemo(h, { action: "append", textItems: ["Persisted memo."] })
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
-        contextError: new Error("native history read failed"),
+        contextError: new Error("v2 history read failed"),
     })
-    assert.ok(native.tool("read_memo"))
-    await assert.rejects(native.readMemo(), /history/i)
+    assert.ok(v2Harness.tool("read_memo"))
+    await assert.rejects(v2Harness.readMemo(), /history/i)
 })
 
-test("native session metadata read failure rejects instead of returning a stale memo", async (t) => {
+test("v2 session metadata read failure rejects instead of returning a stale memo", async (t) => {
     const sessionID = `ses_native_metadata_failure_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     await seedCommittedMemo(h, { action: "append", textItems: ["Persisted memo."] })
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
-        getError: new Error("native session metadata read failed"),
+        getError: new Error("v2 session metadata read failed"),
     })
-    assert.ok(native.tool("read_memo"))
-    await assert.rejects(native.readMemo(), /metadata/i)
+    assert.ok(v2Harness.tool("read_memo"))
+    await assert.rejects(v2Harness.readMemo(), /metadata/i)
 })
 
-test("native permission rejection prevents history reads and memo results", async (t) => {
+test("v2 permission rejection prevents history reads and memo results", async (t) => {
     const sessionID = `ses_native_permission_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     await seedCommittedMemo(h, { action: "append", textItems: ["Persisted memo."] })
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
         assertError: new Error("permission denied"),
     })
-    assert.ok(native.tool("read_memo"))
+    assert.ok(v2Harness.tool("read_memo"))
     let returned: unknown
     await assert.rejects(async () => {
-        returned = await native.readMemo()
+        returned = await v2Harness.readMemo()
     }, /permission|denied/i)
     assert.equal(returned, undefined)
-    assert.ok(native.assertPermission.mock.callCount() > 0)
-    assert.equal(native.context.mock.callCount(), 0)
-    assert.equal(native.get.mock.callCount(), 0)
+    assert.ok(v2Harness.assertPermission.mock.callCount() > 0)
+    assert.equal(v2Harness.context.mock.callCount(), 0)
+    assert.equal(v2Harness.get.mock.callCount(), 0)
 })
 
-test("DCP compression deny omits the native read_memo tool", async (t) => {
+test("DCP compression deny omits the v2 read_memo tool", async (t) => {
     const sessionID = `ses_native_denied_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
-    const native = await createV2Harness(t, {
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
         compressPermission: "deny",
     })
-    assert.equal(native.tool("read_memo"), undefined)
+    assert.equal(v2Harness.tool("read_memo"), undefined)
 })
 
-test("native read rejects a disallowed subagent and permits it when subagents are allowed", async (t) => {
+test("v2 read rejects a disallowed subagent and permits it when subagents are allowed", async (t) => {
     const sessionID = `ses_native_subagent_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const sessionInfo = { id: h.sessionID, parentID: "msg_parent_session" }
     const disallowed = await createV2Harness(t, {
         root: h.root,
@@ -1895,25 +1895,25 @@ test("native read rejects a disallowed subagent and permits it when subagents ar
     assert.equal((await allowed.readMemo()).content, "(memo is empty)")
 })
 
-test("disabled native plugin registers no tools or hooks", async (t) => {
+test("disabled v2 plugin registers no tools or hooks", async (t) => {
     const sessionID = `ses_native_disabled_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
-    const native = await createV2Harness(t, {
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
         enabled: false,
     })
-    assert.deepEqual(native.definitions, [])
-    assert.equal(native.hook.mock.callCount(), 0)
-    assert.equal(native.toolHook.mock.callCount(), 0)
-    assert.equal(native.transform.mock.callCount(), 0)
+    assert.deepEqual(v2Harness.definitions, [])
+    assert.equal(v2Harness.hook.mock.callCount(), 0)
+    assert.equal(v2Harness.toolHook.mock.callCount(), 0)
+    assert.equal(v2Harness.transform.mock.callCount(), 0)
 })
 
-test("native setup registers housekeeping definitions with native schemas and codemode disabled", async (t) => {
+test("v2 setup registers housekeeping definitions with v2 schemas and codemode disabled", async (t) => {
     const sessionID = `ses_native_definitions_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
-    const native = await createV2Harness(t, {
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
@@ -1925,18 +1925,18 @@ test("native setup registers housekeeping definitions with native schemas and co
         "read_memo",
         "leave_housekeeping",
     ]) {
-        const definition = native.requiredTool(name)
+        const definition = v2Harness.requiredTool(name)
         assert.equal(definition.input?.type, "object", `${name} input must be a JSON object schema`)
         assert.equal(definition.options?.codemode, false, `${name} must be directly executable`)
         assert.equal(typeof definition.description, "string")
         assert.ok(definition.description.length > 0)
     }
 
-    const enter = native.requiredTool("enter_housekeeping")
+    const enter = v2Harness.requiredTool("enter_housekeeping")
     assert.deepEqual(Object.keys(enter.input.properties ?? {}), [])
     assert.match(enter.description, /Enter housekeeping mode/i)
 
-    const edit = native.requiredTool("edit_memo")
+    const edit = v2Harness.requiredTool("edit_memo")
     assert.ok(edit.input.required.includes("action"))
     const editProperties = edit.input.properties
     for (const field of ["action", "parent", "after", "textItems", "topics", "path"])
@@ -1956,22 +1956,22 @@ test("native setup registers housekeeping definitions with native schemas and co
     }
     assert.equal(topicDepth, 6, "memo topics must remain available to six levels")
 
-    const leave = native.requiredTool("leave_housekeeping")
+    const leave = v2Harness.requiredTool("leave_housekeeping")
     assert.equal(leave.input.properties.force.type, "boolean")
     assert.match(leave.description, /Commit the accumulated housekeeping draft/i)
 
-    const read = native.requiredTool("read_memo")
+    const read = v2Harness.requiredTool("read_memo")
     assert.match(read.description, /persistent memo block/i)
 })
 
-test("native entry seeds todos, returns guidance, repeats the same call and rejects recursive entry", async (t) => {
+test("v2 entry seeds todos, returns guidance, repeats the same call and rejects recursive entry", async (t) => {
     const sessionID = `ses_native_entry_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const entryMessageID = "msg_native_entry"
     const entryCallID = "call_native_entry"
     const contextMessages = toV2History(h.history)
     contextMessages.push(
-        nativeToolCallMessage(
+        v2ToolCallMessage(
             h.sessionID,
             "msg_native_todo",
             "call_native_todo",
@@ -1985,7 +1985,7 @@ test("native entry seeds todos, returns guidance, repeats the same call and reje
         ),
     )
     contextMessages.push(
-        nativeToolCallMessage(
+        v2ToolCallMessage(
             h.sessionID,
             entryMessageID,
             entryCallID,
@@ -1994,13 +1994,13 @@ test("native entry seeds todos, returns guidance, repeats the same call and reje
             { status: "running", created: 20 },
         ),
     )
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
 
-    const guidance = await native.execute(
+    const guidance = await v2Harness.execute(
         "enter_housekeeping",
         {},
         { messageID: entryMessageID, callID: entryCallID },
@@ -2011,7 +2011,7 @@ test("native entry seeds todos, returns guidance, repeats the same call and reje
     assert.match(guidance, /leave_housekeeping/)
     assert.match(guidance, /edit_memo/)
     assert.equal(
-        await native.execute(
+        await v2Harness.execute(
             "enter_housekeeping",
             {},
             { messageID: entryMessageID, callID: entryCallID },
@@ -2019,7 +2019,7 @@ test("native entry seeds todos, returns guidance, repeats the same call and reje
         guidance,
     )
     await assert.rejects(
-        native.execute(
+        v2Harness.execute(
             "enter_housekeeping",
             {},
             { messageID: "msg_native_entry_distinct", callID: "call_native_entry_distinct" },
@@ -2027,30 +2027,30 @@ test("native entry seeds todos, returns guidance, repeats the same call and reje
         /already|recursive|active/i,
     )
 
-    const memo = await native.readMemo()
+    const memo = await v2Harness.readMemo()
     assert.equal(
         memo.content,
         '# Todo status\n[{"content":"Entry todo","status":"in_progress"}]',
     )
-    assert.deepEqual(native.assertPermission.mock.calls.at(-1)?.arguments[0], {
+    assert.deepEqual(v2Harness.assertPermission.mock.calls.at(-1)?.arguments[0], {
         sessionID: h.sessionID,
         agent: "assistant",
         action: "read_memo",
         resources: ["*"],
         source: { type: "tool", messageID: "msg_read_memo", id: "call_read_memo" },
     })
-    assert.equal("messages" in native.host.session, false)
-    assert.equal("todo" in native.host.session, false)
+    assert.equal("messages" in v2Harness.host.session, false)
+    assert.equal("todo" in v2Harness.host.session, false)
 })
 
-test("native todos use the latest completed todowrite input and ignore later running or error calls", async (t) => {
+test("v2 todos use the latest completed todowrite input and ignore later running or error calls", async (t) => {
     const sessionID = `ses_native_todos_latest_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const entryMessageID = "msg_native_todo_entry"
     const entryCallID = "call_native_todo_entry"
     const contextMessages = toV2History(h.history)
     contextMessages.push(
-        nativeToolCallMessage(
+        v2ToolCallMessage(
             h.sessionID,
             "msg_native_todo_old",
             "call_native_todo_old",
@@ -2060,7 +2060,7 @@ test("native todos use the latest completed todowrite input and ignore later run
         ),
     )
     contextMessages.push(
-        nativeToolCallMessage(
+        v2ToolCallMessage(
             h.sessionID,
             "msg_native_todo_current",
             "call_native_todo_current",
@@ -2081,7 +2081,7 @@ test("native todos use the latest completed todowrite input and ignore later run
         ),
     )
     contextMessages.push(
-        nativeToolCallMessage(
+        v2ToolCallMessage(
             h.sessionID,
             "msg_native_todo_running",
             "call_native_todo_running",
@@ -2091,7 +2091,7 @@ test("native todos use the latest completed todowrite input and ignore later run
         ),
     )
     contextMessages.push(
-        nativeToolCallMessage(
+        v2ToolCallMessage(
             h.sessionID,
             "msg_native_todo_error",
             "call_native_todo_error",
@@ -2101,7 +2101,7 @@ test("native todos use the latest completed todowrite input and ignore later run
         ),
     )
     contextMessages.push(
-        nativeToolCallMessage(
+        v2ToolCallMessage(
             h.sessionID,
             entryMessageID,
             entryCallID,
@@ -2110,32 +2110,32 @@ test("native todos use the latest completed todowrite input and ignore later run
             { status: "running", created: 50 },
         ),
     )
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
 
-    await native.execute(
+    await v2Harness.execute(
         "enter_housekeeping",
         {},
         { messageID: entryMessageID, callID: entryCallID },
     )
-    const memo = await native.readMemo()
+    const memo = await v2Harness.readMemo()
     assert.equal(
         memo.content,
         '# Todo status\n[{"content":"Current todo","status":"in_progress"},{"content":"Malformed status","status":"pending"}]',
     )
 })
 
-test("native todos stay empty without a completed todowrite call", async (t) => {
+test("v2 todos stay empty without a completed todowrite call", async (t) => {
     const sessionID = `ses_native_todos_empty_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const entryMessageID = "msg_native_todo_empty_entry"
     const entryCallID = "call_native_todo_empty_entry"
     const contextMessages = toV2History(h.history)
     contextMessages.push(
-        nativeToolCallMessage(
+        v2ToolCallMessage(
             h.sessionID,
             "msg_native_todo_empty_running",
             "call_native_todo_empty_running",
@@ -2145,7 +2145,7 @@ test("native todos stay empty without a completed todowrite call", async (t) => 
         ),
     )
     contextMessages.push(
-        nativeToolCallMessage(
+        v2ToolCallMessage(
             h.sessionID,
             "msg_native_todo_empty_error",
             "call_native_todo_empty_error",
@@ -2155,7 +2155,7 @@ test("native todos stay empty without a completed todowrite call", async (t) => 
         ),
     )
     contextMessages.push(
-        nativeToolCallMessage(
+        v2ToolCallMessage(
             h.sessionID,
             entryMessageID,
             entryCallID,
@@ -2164,28 +2164,28 @@ test("native todos stay empty without a completed todowrite call", async (t) => 
             { status: "running", created: 30 },
         ),
     )
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
 
-    await native.execute(
+    await v2Harness.execute(
         "enter_housekeeping",
         {},
         { messageID: entryMessageID, callID: entryCallID },
     )
-    assert.equal((await native.readMemo()).content, "# Todo status")
+    assert.equal((await v2Harness.readMemo()).content, "# Todo status")
 })
 
-test("native todos ignore messages at and after the session revert boundary", async (t) => {
+test("v2 todos ignore messages at and after the session revert boundary", async (t) => {
     const sessionID = `ses_native_todos_revert_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const entryMessageID = "msg_native_revert_entry"
     const entryCallID = "call_native_revert_entry"
     const contextMessages = toV2History(h.history)
     contextMessages.push(
-        nativeToolCallMessage(
+        v2ToolCallMessage(
             h.sessionID,
             "msg_native_revert_old",
             "call_native_revert_old",
@@ -2201,7 +2201,7 @@ test("native todos ignore messages at and after the session revert boundary", as
         time: { created: 15 },
     })
     contextMessages.push(
-        nativeToolCallMessage(
+        v2ToolCallMessage(
             h.sessionID,
             "msg_native_revert_new",
             "call_native_revert_new",
@@ -2211,7 +2211,7 @@ test("native todos ignore messages at and after the session revert boundary", as
         ),
     )
     contextMessages.push(
-        nativeToolCallMessage(
+        v2ToolCallMessage(
             h.sessionID,
             entryMessageID,
             entryCallID,
@@ -2220,7 +2220,7 @@ test("native todos ignore messages at and after the session revert boundary", as
             { status: "running", created: 30 },
         ),
     )
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
@@ -2230,30 +2230,30 @@ test("native todos ignore messages at and after the session revert boundary", as
         },
     })
 
-    await native.execute(
+    await v2Harness.execute(
         "enter_housekeeping",
         {},
         { messageID: entryMessageID, callID: entryCallID },
     )
     assert.equal(
-        (await native.readMemo()).content,
+        (await v2Harness.readMemo()).content,
         '# Todo status\n[{"content":"Before revert","status":"pending"}]',
     )
 })
 
-test("native memo edit and leave require an active entry without changing the memo", async (t) => {
+test("v2 memo edit and leave require an active entry without changing the memo", async (t) => {
     const sessionID = `ses_native_no_entry_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
-    const native = await createV2Harness(t, {
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
     })
-    native.requiredTool("edit_memo")
-    native.requiredTool("leave_housekeeping")
+    v2Harness.requiredTool("edit_memo")
+    v2Harness.requiredTool("leave_housekeeping")
 
     await assert.rejects(
-        native.execute(
+        v2Harness.execute(
             "edit_memo",
             { action: "append", textItems: ["No entry."] },
             { messageID: "msg_native_no_entry_edit", callID: "call_native_no_entry_edit" },
@@ -2261,25 +2261,25 @@ test("native memo edit and leave require an active entry without changing the me
         /enter_housekeeping|before making/i,
     )
     await assert.rejects(
-        native.execute(
+        v2Harness.execute(
             "leave_housekeeping",
             { force: true },
             { messageID: "msg_native_no_entry_leave", callID: "call_native_no_entry_leave" },
         ),
         /enter_housekeeping|not.*housekeeping|no.*active/i,
     )
-    assert.equal((await native.readMemo()).content, "(memo is empty)")
+    assert.equal((await v2Harness.readMemo()).content, "(memo is empty)")
 })
 
-test("native entry, edit, read, forced leave and retries preserve one published memo", async (t) => {
+test("v2 entry, edit, read, forced leave and retries preserve one published memo", async (t) => {
     const sessionID = `ses_native_flow_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const entry = { messageID: "msg_native_flow_entry", callID: "call_native_flow_entry" }
     const edit = { messageID: "msg_native_flow_edit", callID: "call_native_flow_edit" }
     const leave = { messageID: "msg_native_flow_leave", callID: "call_native_flow_leave" }
     const contextMessages = toV2History(h.history)
     contextMessages.push(
-        nativeToolCallMessage(
+        v2ToolCallMessage(
             h.sessionID,
             entry.messageID,
             entry.callID,
@@ -2288,59 +2288,59 @@ test("native entry, edit, read, forced leave and retries preserve one published 
             { status: "running", created: 10 },
         ),
     )
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
 
-    const guidance = await native.execute("enter_housekeeping", {}, entry)
+    const guidance = await v2Harness.execute("enter_housekeeping", {}, entry)
     assert.match(guidance, /HOUSEKEEPING ENTRY/)
-    assert.equal((await native.readMemo()).content, "# Todo status")
+    assert.equal((await v2Harness.readMemo()).content, "# Todo status")
 
-    const editResult = await native.execute(
+    const editResult = await v2Harness.execute(
         "edit_memo",
         { action: "append", textItems: ["Staged memo."] },
         edit,
     )
     assert.match(editResult, /Memo edited/)
-    native.appendToolCall(edit.messageID, edit.callID, "edit_memo", {
+    v2Harness.appendToolCall(edit.messageID, edit.callID, "edit_memo", {
         action: "append",
         textItems: ["Staged memo."],
     }, { text: editResult, created: 20 })
-    assert.equal((await native.readMemo()).content, "Staged memo.\n# Todo status")
+    assert.equal((await v2Harness.readMemo()).content, "Staged memo.\n# Todo status")
 
     assert.equal(
-        await native.execute(
+        await v2Harness.execute(
             "edit_memo",
             { action: "append", textItems: ["Staged memo."] },
             edit,
         ),
         editResult,
     )
-    assert.equal((await native.readMemo()).content, "Staged memo.\n# Todo status")
+    assert.equal((await v2Harness.readMemo()).content, "Staged memo.\n# Todo status")
     await assert.rejects(
-        native.execute("leave_housekeeping", {}, {
+        v2Harness.execute("leave_housekeeping", {}, {
             messageID: "msg_native_flow_leave_unforced",
             callID: "call_native_flow_leave_unforced",
         }),
         /finish the compression plan/i,
     )
 
-    const receipt = await native.execute("leave_housekeeping", { force: true }, leave)
+    const receipt = await v2Harness.execute("leave_housekeeping", { force: true }, leave)
     assert.match(receipt, /Housekeeping complete/)
     assert.match(receipt, /memo updated/)
-    native.appendToolCall(leave.messageID, leave.callID, "leave_housekeeping", { force: true }, {
+    v2Harness.appendToolCall(leave.messageID, leave.callID, "leave_housekeeping", { force: true }, {
         text: receipt,
         created: 30,
     })
     assert.equal(
-        await native.execute("leave_housekeeping", {}, leave),
+        await v2Harness.execute("leave_housekeeping", {}, leave),
         receipt,
     )
-    assert.equal((await native.readMemo()).content, "Staged memo.\n# Todo status")
+    assert.equal((await v2Harness.readMemo()).content, "Staged memo.\n# Todo status")
 
-    const permissionActions = native.assertPermission.mock.calls.map(
+    const permissionActions = v2Harness.assertPermission.mock.calls.map(
         (call) => (call.arguments[0] as { action: string }).action,
     )
     for (const action of [
@@ -2352,13 +2352,13 @@ test("native entry, edit, read, forced leave and retries preserve one published 
         assert.ok(permissionActions.includes(action), `missing permission assertion for ${action}`)
 })
 
-test("native invalid memo edits fail without publication", async (t) => {
+test("v2 invalid memo edits fail without publication", async (t) => {
     const sessionID = `ses_native_invalid_edit_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const entry = { messageID: "msg_native_invalid_entry", callID: "call_native_invalid_entry" }
     const contextMessages = toV2History(h.history)
     contextMessages.push(
-        nativeToolCallMessage(
+        v2ToolCallMessage(
             h.sessionID,
             entry.messageID,
             entry.callID,
@@ -2367,15 +2367,15 @@ test("native invalid memo edits fail without publication", async (t) => {
             { status: "running", created: 10 },
         ),
     )
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
-    await native.execute("enter_housekeeping", {}, entry)
+    await v2Harness.execute("enter_housekeeping", {}, entry)
 
     await assert.rejects(
-        native.execute(
+        v2Harness.execute(
             "edit_memo",
             { action: "append", textItems: [] },
             { messageID: "msg_native_invalid_append", callID: "call_native_invalid_append" },
@@ -2383,34 +2383,34 @@ test("native invalid memo edits fail without publication", async (t) => {
         /append|text item|topic/i,
     )
     await assert.rejects(
-        native.execute(
+        v2Harness.execute(
             "edit_memo",
             { action: "remove", path: "" },
             { messageID: "msg_native_invalid_remove", callID: "call_native_invalid_remove" },
         ),
         /path|non-empty/i,
     )
-    assert.equal((await native.readMemo()).content, "# Todo status")
+    assert.equal((await v2Harness.readMemo()).content, "# Todo status")
 
-    const receipt = await native.execute(
+    const receipt = await v2Harness.execute(
         "leave_housekeeping",
         { force: true },
         { messageID: "msg_native_invalid_leave", callID: "call_native_invalid_leave" },
     )
-    native.appendToolCall("msg_native_invalid_leave", "call_native_invalid_leave", "leave_housekeeping", { force: true }, {
+    v2Harness.appendToolCall("msg_native_invalid_leave", "call_native_invalid_leave", "leave_housekeeping", { force: true }, {
         text: receipt,
         created: 20,
     })
-    assert.equal((await native.readMemo()).content, "# Todo status")
+    assert.equal((await v2Harness.readMemo()).content, "# Todo status")
 })
 
-test("native entry history failure rejects before state changes and retries cleanly", async (t) => {
+test("v2 entry history failure rejects before state changes and retries cleanly", async (t) => {
     const sessionID = `ses_native_entry_history_failure_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const entry = { messageID: "msg_native_failed_entry", callID: "call_native_failed_entry" }
     const contextMessages = toV2History(h.history)
     contextMessages.push(
-        nativeToolCallMessage(
+        v2ToolCallMessage(
             h.sessionID,
             entry.messageID,
             entry.callID,
@@ -2419,30 +2419,30 @@ test("native entry history failure rejects before state changes and retries clea
             { status: "running", created: 10 },
         ),
     )
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
-        contextError: new Error("native history read failed"),
+        contextError: new Error("v2 history read failed"),
     })
-    native.requiredTool("enter_housekeeping")
+    v2Harness.requiredTool("enter_housekeeping")
 
     await assert.rejects(
-        native.execute("enter_housekeeping", {}, entry),
-        /native history read failed/i,
+        v2Harness.execute("enter_housekeeping", {}, entry),
+        /v2 history read failed/i,
     )
-    native.setContextError(undefined)
-    assert.match(await native.execute("enter_housekeeping", {}, entry), /HOUSEKEEPING ENTRY/)
+    v2Harness.setContextError(undefined)
+    assert.match(await v2Harness.execute("enter_housekeeping", {}, entry), /HOUSEKEEPING ENTRY/)
 })
 
-test("native edit history failure keeps the memo unchanged and retries without a stale success", async (t) => {
+test("v2 edit history failure keeps the memo unchanged and retries without a stale success", async (t) => {
     const sessionID = `ses_native_edit_history_failure_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const entry = { messageID: "msg_native_edit_failure_entry", callID: "call_native_edit_failure_entry" }
     const edit = { messageID: "msg_native_edit_failure_edit", callID: "call_native_edit_failure_edit" }
     const contextMessages = toV2History(h.history)
     contextMessages.push(
-        nativeToolCallMessage(
+        v2ToolCallMessage(
             h.sessionID,
             entry.messageID,
             entry.callID,
@@ -2451,40 +2451,40 @@ test("native edit history failure keeps the memo unchanged and retries without a
             { status: "running", created: 10 },
         ),
     )
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
-    await native.execute("enter_housekeeping", {}, entry)
+    await v2Harness.execute("enter_housekeeping", {}, entry)
 
-    native.setContextError(new Error("native history read failed"))
+    v2Harness.setContextError(new Error("v2 history read failed"))
     await assert.rejects(
-        native.execute("edit_memo", { action: "append", textItems: ["Should not publish."] }, edit),
-        /native history read failed/i,
+        v2Harness.execute("edit_memo", { action: "append", textItems: ["Should not publish."] }, edit),
+        /v2 history read failed/i,
     )
-    native.setContextError(undefined)
-    assert.equal((await native.readMemo()).content, "# Todo status")
+    v2Harness.setContextError(undefined)
+    assert.equal((await v2Harness.readMemo()).content, "# Todo status")
     assert.match(
-        await native.execute("edit_memo", { action: "append", textItems: ["Published once."] }, edit),
+        await v2Harness.execute("edit_memo", { action: "append", textItems: ["Published once."] }, edit),
         /Memo edited/,
     )
-    native.appendToolCall(edit.messageID, edit.callID, "edit_memo", {
+    v2Harness.appendToolCall(edit.messageID, edit.callID, "edit_memo", {
         action: "append",
         textItems: ["Published once."],
     }, { text: "Memo edited.", created: 20 })
-    assert.equal((await native.readMemo()).content, "Published once.\n# Todo status")
+    assert.equal((await v2Harness.readMemo()).content, "Published once.\n# Todo status")
 })
 
-test("native leave metadata failure keeps the draft staged and retries without a stale success", async (t) => {
+test("v2 leave metadata failure keeps the draft staged and retries without a stale success", async (t) => {
     const sessionID = `ses_native_leave_metadata_failure_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const entry = { messageID: "msg_native_leave_failure_entry", callID: "call_native_leave_failure_entry" }
     const edit = { messageID: "msg_native_leave_failure_edit", callID: "call_native_leave_failure_edit" }
     const leave = { messageID: "msg_native_leave_failure_leave", callID: "call_native_leave_failure_leave" }
     const contextMessages = toV2History(h.history)
     contextMessages.push(
-        nativeToolCallMessage(
+        v2ToolCallMessage(
             h.sessionID,
             entry.messageID,
             entry.callID,
@@ -2493,39 +2493,39 @@ test("native leave metadata failure keeps the draft staged and retries without a
             { status: "running", created: 10 },
         ),
     )
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
-    await native.execute("enter_housekeeping", {}, entry)
-    await native.execute("edit_memo", { action: "append", textItems: ["Staged memo."] }, edit)
-    native.appendToolCall(edit.messageID, edit.callID, "edit_memo", {
+    await v2Harness.execute("enter_housekeeping", {}, entry)
+    await v2Harness.execute("edit_memo", { action: "append", textItems: ["Staged memo."] }, edit)
+    v2Harness.appendToolCall(edit.messageID, edit.callID, "edit_memo", {
         action: "append",
         textItems: ["Staged memo."],
     }, { text: "Memo edited.", created: 20 })
 
-    native.setGetError(new Error("native session metadata read failed"))
+    v2Harness.setGetError(new Error("v2 session metadata read failed"))
     await assert.rejects(
-        native.execute("leave_housekeeping", { force: true }, leave),
-        /native session metadata read failed/i,
+        v2Harness.execute("leave_housekeeping", { force: true }, leave),
+        /v2 session metadata read failed/i,
     )
-    native.setGetError(undefined)
-    assert.equal((await native.readMemo()).content, "Staged memo.\n# Todo status")
-    const receipt = await native.execute("leave_housekeeping", { force: true }, leave)
+    v2Harness.setGetError(undefined)
+    assert.equal((await v2Harness.readMemo()).content, "Staged memo.\n# Todo status")
+    const receipt = await v2Harness.execute("leave_housekeeping", { force: true }, leave)
     assert.match(receipt, /Housekeeping complete/)
-    assert.equal((await native.readMemo()).content, "Staged memo.\n# Todo status")
+    assert.equal((await v2Harness.readMemo()).content, "Staged memo.\n# Todo status")
 })
 
-test("native restart restores the staged draft, keeps the guard active and commits after leave", async (t) => {
+test("v2 restart restores the staged draft, keeps the guard active and commits after leave", async (t) => {
     const sessionID = `ses_native_restart_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const entry = { messageID: "msg_native_restart_entry", callID: "call_native_restart_entry" }
     const edit = { messageID: "msg_native_restart_edit", callID: "call_native_restart_edit" }
     const leave = { messageID: "msg_native_restart_leave", callID: "call_native_restart_leave" }
     const contextMessages = toV2History(h.history)
     contextMessages.push(
-        nativeToolCallMessage(
+        v2ToolCallMessage(
             h.sessionID,
             entry.messageID,
             entry.callID,
@@ -2571,14 +2571,14 @@ test("native restart restores the staged draft, keeps the guard active and commi
     await third.guard({ tool: "read" })
 })
 
-test("native concurrent sessions keep their transactions and memos isolated", async (t) => {
+test("v2 concurrent sessions keep their transactions and memos isolated", async (t) => {
     const firstSessionID = `ses_native_isolated_first_${randomUUID()}`
     const secondSessionID = `ses_native_isolated_second_${randomUUID()}`
     const firstHarness = await createHousekeepingHarness(t, {
-        messages: nativeFixtureMessages(firstSessionID),
+        messages: v2FixtureMessages(firstSessionID),
     })
     const secondHarness = await createHousekeepingHarness(t, {
-        messages: nativeFixtureMessages(secondSessionID),
+        messages: v2FixtureMessages(secondSessionID),
     })
     const firstEntry = { messageID: "msg_native_isolated_first_entry", callID: "call_native_isolated_first_entry" }
     const secondEntry = { messageID: "msg_native_isolated_second_entry", callID: "call_native_isolated_second_entry" }
@@ -2588,7 +2588,7 @@ test("native concurrent sessions keep their transactions and memos isolated", as
     const secondLeave = { messageID: "msg_native_isolated_second_leave", callID: "call_native_isolated_second_leave" }
     const firstContext = toV2History(firstHarness.history)
     firstContext.push(
-        nativeToolCallMessage(
+        v2ToolCallMessage(
             firstSessionID,
             firstEntry.messageID,
             firstEntry.callID,
@@ -2599,7 +2599,7 @@ test("native concurrent sessions keep their transactions and memos isolated", as
     )
     const secondContext = toV2History(secondHarness.history)
     secondContext.push(
-        nativeToolCallMessage(
+        v2ToolCallMessage(
             secondSessionID,
             secondEntry.messageID,
             secondEntry.callID,
@@ -2608,84 +2608,84 @@ test("native concurrent sessions keep their transactions and memos isolated", as
             { status: "running", created: 10 },
         ),
     )
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: firstHarness.root,
         sessionID: firstHarness.sessionID,
         contextMessages: firstContext,
     })
-    native.setContextFor(secondHarness.sessionID, secondContext)
-    native.setSessionInfoFor(firstHarness.sessionID, { id: firstHarness.sessionID })
-    native.setSessionInfoFor(secondHarness.sessionID, { id: secondHarness.sessionID })
+    v2Harness.setContextFor(secondHarness.sessionID, secondContext)
+    v2Harness.setSessionInfoFor(firstHarness.sessionID, { id: firstHarness.sessionID })
+    v2Harness.setSessionInfoFor(secondHarness.sessionID, { id: secondHarness.sessionID })
 
-    await native.execute("enter_housekeeping", {}, { ...firstEntry, sessionID: firstHarness.sessionID })
-    await native.execute("enter_housekeeping", {}, { ...secondEntry, sessionID: secondHarness.sessionID })
-    await native.execute(
+    await v2Harness.execute("enter_housekeeping", {}, { ...firstEntry, sessionID: firstHarness.sessionID })
+    await v2Harness.execute("enter_housekeeping", {}, { ...secondEntry, sessionID: secondHarness.sessionID })
+    await v2Harness.execute(
         "edit_memo",
         { action: "append", textItems: ["First session memo."] },
         { ...firstEdit, sessionID: firstHarness.sessionID },
     )
-    await native.execute(
+    await v2Harness.execute(
         "edit_memo",
         { action: "append", textItems: ["Second session memo."] },
         { ...secondEdit, sessionID: secondHarness.sessionID },
     )
-    native.appendToolCall(firstEdit.messageID, firstEdit.callID, "edit_memo", {
+    v2Harness.appendToolCall(firstEdit.messageID, firstEdit.callID, "edit_memo", {
         action: "append",
         textItems: ["First session memo."],
     }, { text: "Memo edited.", sessionID: firstHarness.sessionID, created: 20 })
-    native.appendToolCall(secondEdit.messageID, secondEdit.callID, "edit_memo", {
+    v2Harness.appendToolCall(secondEdit.messageID, secondEdit.callID, "edit_memo", {
         action: "append",
         textItems: ["Second session memo."],
     }, { text: "Memo edited.", sessionID: secondHarness.sessionID, created: 20 })
 
     assert.equal(
-        (await native.readMemo({}, { sessionID: firstHarness.sessionID })).content,
+        (await v2Harness.readMemo({}, { sessionID: firstHarness.sessionID })).content,
         "First session memo.\n# Todo status",
     )
     assert.equal(
-        (await native.readMemo({}, { sessionID: secondHarness.sessionID })).content,
+        (await v2Harness.readMemo({}, { sessionID: secondHarness.sessionID })).content,
         "Second session memo.\n# Todo status",
     )
     await assert.rejects(
-        native.guard({ tool: "read", sessionID: firstHarness.sessionID }),
+        v2Harness.guard({ tool: "read", sessionID: firstHarness.sessionID }),
         /housekeeping/i,
     )
     await assert.rejects(
-        native.guard({ tool: "read", sessionID: secondHarness.sessionID }),
+        v2Harness.guard({ tool: "read", sessionID: secondHarness.sessionID }),
         /housekeeping/i,
     )
 
-    await native.execute(
+    await v2Harness.execute(
         "leave_housekeeping",
         { force: true },
         { ...firstLeave, sessionID: firstHarness.sessionID },
     )
-    await native.execute(
+    await v2Harness.execute(
         "leave_housekeeping",
         { force: true },
         { ...secondLeave, sessionID: secondHarness.sessionID },
     )
-    native.appendToolCall(firstLeave.messageID, firstLeave.callID, "leave_housekeeping", { force: true }, {
+    v2Harness.appendToolCall(firstLeave.messageID, firstLeave.callID, "leave_housekeeping", { force: true }, {
         text: "First receipt.",
         sessionID: firstHarness.sessionID,
         created: 30,
     })
-    native.appendToolCall(secondLeave.messageID, secondLeave.callID, "leave_housekeeping", { force: true }, {
+    v2Harness.appendToolCall(secondLeave.messageID, secondLeave.callID, "leave_housekeeping", { force: true }, {
         text: "Second receipt.",
         sessionID: secondHarness.sessionID,
         created: 30,
     })
 
     assert.equal(
-        (await native.readMemo({}, { sessionID: firstHarness.sessionID })).content,
+        (await v2Harness.readMemo({}, { sessionID: firstHarness.sessionID })).content,
         "First session memo.\n# Todo status",
     )
     assert.equal(
-        (await native.readMemo({}, { sessionID: secondHarness.sessionID })).content,
+        (await v2Harness.readMemo({}, { sessionID: secondHarness.sessionID })).content,
         "Second session memo.\n# Todo status",
     )
-    await native.guard({ tool: "read", sessionID: firstHarness.sessionID })
-    await native.guard({ tool: "read", sessionID: secondHarness.sessionID })
+    await v2Harness.guard({ tool: "read", sessionID: firstHarness.sessionID })
+    await v2Harness.guard({ tool: "read", sessionID: secondHarness.sessionID })
 })
 
 for (const [name, input] of [
@@ -2694,10 +2694,10 @@ for (const [name, input] of [
     ["read_memo", {}],
     ["leave_housekeeping", { force: true }],
 ] as const) {
-    test(`native ${name} asserts its exact permission before history and metadata IO`, async (t) => {
+    test(`v2 ${name} asserts its exact permission before history and metadata IO`, async (t) => {
         const sessionID = `ses_native_permission_${name}_${randomUUID()}`
         const h = await createHousekeepingHarness(t, {
-            messages: nativeFixtureMessages(sessionID),
+            messages: v2FixtureMessages(sessionID),
         })
         if (name === "edit_memo" || name === "leave_housekeeping")
             await h.run(
@@ -2708,7 +2708,7 @@ for (const [name, input] of [
                     callID: `call_native_permission_seed_${name}`,
                 },
             )
-        const native = await createV2Harness(t, {
+        const v2Harness = await createV2Harness(t, {
             root: h.root,
             sessionID: h.sessionID,
             contextMessages: toV2History(h.history),
@@ -2716,15 +2716,15 @@ for (const [name, input] of [
         })
         const messageID = `msg_native_permission_${name}`
         const callID = `call_native_permission_${name}`
-        native.requiredTool(name)
+        v2Harness.requiredTool(name)
 
         await assert.rejects(
-            native.execute(name, input, { messageID, callID }),
+            v2Harness.execute(name, input, { messageID, callID }),
             /permission|denied/i,
         )
-        assert.equal(native.context.mock.callCount(), 0)
-        assert.equal(native.get.mock.callCount(), 0)
-        assert.deepEqual(native.assertPermission.mock.calls.at(-1)?.arguments[0], {
+        assert.equal(v2Harness.context.mock.callCount(), 0)
+        assert.equal(v2Harness.get.mock.callCount(), 0)
+        assert.deepEqual(v2Harness.assertPermission.mock.calls.at(-1)?.arguments[0], {
             sessionID: h.sessionID,
             agent: "assistant",
             action: name,
@@ -2734,10 +2734,10 @@ for (const [name, input] of [
     })
 }
 
-test("native DCP compression deny omits every housekeeping tool while keeping the guard", async (t) => {
+test("v2 DCP compression deny omits every housekeeping tool while keeping the guard", async (t) => {
     const sessionID = `ses_native_denied_housekeeping_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
-    const native = await createV2Harness(t, {
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
@@ -2750,9 +2750,9 @@ test("native DCP compression deny omits every housekeeping tool while keeping th
         "read_memo",
         "leave_housekeeping",
     ])
-        assert.equal(native.tool(name), undefined, `${name} must be omitted`)
-    assert.ok(native.toolHook.mock.callCount() > 0, "the guard must remain registered")
-    await native.guard({ tool: "read", input: { filePath: "example.ts" } })
+        assert.equal(v2Harness.tool(name), undefined, `${name} must be omitted`)
+    assert.ok(v2Harness.toolHook.mock.callCount() > 0, "the guard must remain registered")
+    await v2Harness.guard({ tool: "read", input: { filePath: "example.ts" } })
 })
 
 for (const [name, input] of [
@@ -2760,10 +2760,10 @@ for (const [name, input] of [
     ["edit_memo", { action: "append", textItems: ["Subagent memo."] }],
     ["leave_housekeeping", { force: true }],
 ] as const) {
-    test(`native ${name} rejects a disallowed subagent executor`, async (t) => {
+    test(`v2 ${name} rejects a disallowed subagent executor`, async (t) => {
         const sessionID = `ses_native_subagent_executor_${name}_${randomUUID()}`
         const h = await createHousekeepingHarness(t, {
-            messages: nativeFixtureMessages(sessionID),
+            messages: v2FixtureMessages(sessionID),
         })
         if (name === "edit_memo" || name === "leave_housekeeping")
             await h.run(
@@ -2774,16 +2774,16 @@ for (const [name, input] of [
                     callID: `call_native_subagent_seed_${name}`,
                 },
             )
-        const native = await createV2Harness(t, {
+        const v2Harness = await createV2Harness(t, {
             root: h.root,
             sessionID: h.sessionID,
             contextMessages: toV2History(h.history),
             sessionInfo: { id: h.sessionID, parentID: "msg_parent_session" },
             allowSubAgents: false,
         })
-        native.requiredTool(name)
+        v2Harness.requiredTool(name)
         await assert.rejects(
-            native.execute(name, input, {
+            v2Harness.execute(name, input, {
                 messageID: `msg_native_subagent_${name}`,
                 callID: `call_native_subagent_${name}`,
             }),
@@ -2792,16 +2792,16 @@ for (const [name, input] of [
     })
 }
 
-test("native housekeeping flows work in a subagent session when subagents are allowed", async (t) => {
+test("v2 housekeeping flows work in a subagent session when subagents are allowed", async (t) => {
     const sessionID = `ses_native_allowed_subagent_${randomUUID()}`
     const h = await createHousekeepingHarness(t, {
-        messages: nativeFixtureMessages(sessionID),
+        messages: v2FixtureMessages(sessionID),
         parentID: "msg_parent_session",
     })
     const entry = { messageID: "msg_native_allowed_entry", callID: "call_native_allowed_entry" }
     const contextMessages = toV2History(h.history)
     contextMessages.push(
-        nativeToolCallMessage(
+        v2ToolCallMessage(
             h.sessionID,
             entry.messageID,
             entry.callID,
@@ -2810,7 +2810,7 @@ test("native housekeeping flows work in a subagent session when subagents are al
             { status: "running", created: 10 },
         ),
     )
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
@@ -2818,36 +2818,36 @@ test("native housekeeping flows work in a subagent session when subagents are al
         allowSubAgents: true,
     })
 
-    await native.execute("enter_housekeeping", {}, entry)
-    await native.execute(
+    await v2Harness.execute("enter_housekeeping", {}, entry)
+    await v2Harness.execute(
         "edit_memo",
         { action: "append", textItems: ["Subagent memo."] },
         { messageID: "msg_native_allowed_edit", callID: "call_native_allowed_edit" },
     )
-    native.appendToolCall(
+    v2Harness.appendToolCall(
         "msg_native_allowed_edit",
         "call_native_allowed_edit",
         "edit_memo",
         { action: "append", textItems: ["Subagent memo."] },
         { text: "Memo edited.", created: 20 },
     )
-    assert.equal((await native.readMemo()).content, "Subagent memo.\n# Todo status")
-    await native.execute(
+    assert.equal((await v2Harness.readMemo()).content, "Subagent memo.\n# Todo status")
+    await v2Harness.execute(
         "leave_housekeeping",
         { force: true },
         { messageID: "msg_native_allowed_leave", callID: "call_native_allowed_leave" },
     )
-    assert.equal((await native.readMemo()).content, "Subagent memo.\n# Todo status")
+    assert.equal((await v2Harness.readMemo()).content, "Subagent memo.\n# Todo status")
 })
 
-test("native guard permits ordinary host and MCP tools outside housekeeping and blocks them during", async (t) => {
+test("v2 guard permits ordinary host and MCP tools outside housekeeping and blocks them during", async (t) => {
     const sessionID = `ses_native_guard_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const entry = { messageID: "msg_native_guard_entry", callID: "call_native_guard_entry" }
     const leave = { messageID: "msg_native_guard_leave", callID: "call_native_guard_leave" }
     const contextMessages = toV2History(h.history)
     contextMessages.push(
-        nativeToolCallMessage(
+        v2ToolCallMessage(
             h.sessionID,
             entry.messageID,
             entry.callID,
@@ -2856,37 +2856,37 @@ test("native guard permits ordinary host and MCP tools outside housekeeping and 
             { status: "running", created: 10 },
         ),
     )
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
 
-    await native.guard({ tool: "read", input: { filePath: "example.ts" } })
-    await native.guard({ tool: "mcp__server__inspect", input: { query: "x" } })
-    await native.execute("enter_housekeeping", {}, entry)
+    await v2Harness.guard({ tool: "read", input: { filePath: "example.ts" } })
+    await v2Harness.guard({ tool: "mcp__server__inspect", input: { query: "x" } })
+    await v2Harness.execute("enter_housekeeping", {}, entry)
     await assert.rejects(
-        native.guard({ tool: "read", input: { filePath: "example.ts" } }),
+        v2Harness.guard({ tool: "read", input: { filePath: "example.ts" } }),
         /housekeeping/i,
     )
     await assert.rejects(
-        native.guard({ tool: "mcp__server__inspect", input: { query: "x" } }),
+        v2Harness.guard({ tool: "mcp__server__inspect", input: { query: "x" } }),
         /housekeeping/i,
     )
     await assert.rejects(
-        native.guard({ tool: "functions.read", input: { filePath: "example.ts" } }),
+        v2Harness.guard({ tool: "functions.read", input: { filePath: "example.ts" } }),
         /housekeeping/i,
     )
-    const receipt = await native.execute("leave_housekeeping", { force: true }, leave)
-    native.appendToolCall(leave.messageID, leave.callID, "leave_housekeeping", { force: true }, {
+    const receipt = await v2Harness.execute("leave_housekeeping", { force: true }, leave)
+    v2Harness.appendToolCall(leave.messageID, leave.callID, "leave_housekeeping", { force: true }, {
         text: receipt,
         created: 20,
     })
-    await native.guard({ tool: "read", input: { filePath: "example.ts" } })
+    await v2Harness.guard({ tool: "read", input: { filePath: "example.ts" } })
 
     const subagentSessionID = `ses_native_guard_subagent_${randomUUID()}`
     const subagentHarness = await createHousekeepingHarness(t, {
-        messages: nativeFixtureMessages(subagentSessionID),
+        messages: v2FixtureMessages(subagentSessionID),
         parentID: "msg_parent_session",
     })
     const subagentV2 = await createV2Harness(t, {
@@ -2899,13 +2899,13 @@ test("native guard permits ordinary host and MCP tools outside housekeeping and 
     await subagentV2.guard({ tool: "read", input: { filePath: "example.ts" } })
 })
 
-test("native guard honors exact allowed tool names and the functions prefix policy", async (t) => {
+test("v2 guard honors exact allowed tool names and the functions prefix policy", async (t) => {
     const sessionID = `ses_native_guard_allowlist_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const entry = { messageID: "msg_native_guard_allow_entry", callID: "call_native_guard_allow_entry" }
     const contextMessages = toV2History(h.history)
     contextMessages.push(
-        nativeToolCallMessage(
+        v2ToolCallMessage(
             h.sessionID,
             entry.messageID,
             entry.callID,
@@ -2914,35 +2914,35 @@ test("native guard honors exact allowed tool names and the functions prefix poli
             { status: "running", created: 10 },
         ),
     )
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
         allowedTools: ["read", "custom_inspect"],
     })
-    await native.execute("enter_housekeeping", {}, entry)
+    await v2Harness.execute("enter_housekeeping", {}, entry)
 
-    await native.guard({ tool: "read", input: { filePath: "example.ts" } })
-    await native.guard({ tool: "custom_inspect" })
-    await assert.rejects(native.guard({ tool: "read_other" }), /housekeeping/i)
-    await assert.rejects(native.guard({ tool: "unknown_tool" }), /housekeeping/i)
-    await native.guard({ tool: "functions.read_memo" })
-    await assert.rejects(native.guard({ tool: "functions.read" }), /housekeeping/i)
-    await assert.rejects(native.guard({ tool: "vendor.compress" }), /housekeeping/i)
-    await native.execute(
+    await v2Harness.guard({ tool: "read", input: { filePath: "example.ts" } })
+    await v2Harness.guard({ tool: "custom_inspect" })
+    await assert.rejects(v2Harness.guard({ tool: "read_other" }), /housekeeping/i)
+    await assert.rejects(v2Harness.guard({ tool: "unknown_tool" }), /housekeeping/i)
+    await v2Harness.guard({ tool: "functions.read_memo" })
+    await assert.rejects(v2Harness.guard({ tool: "functions.read" }), /housekeeping/i)
+    await assert.rejects(v2Harness.guard({ tool: "vendor.compress" }), /housekeeping/i)
+    await v2Harness.execute(
         "leave_housekeeping",
         { force: true },
         { messageID: "msg_native_guard_allow_leave", callID: "call_native_guard_allow_leave" },
     )
 })
 
-test("native guard rejects parallel entry and leave next to siblings outside and nested inside housekeeping", async (t) => {
+test("v2 guard rejects parallel entry and leave next to siblings outside and nested inside housekeeping", async (t) => {
     const sessionID = `ses_native_guard_parallel_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const entry = { messageID: "msg_native_guard_parallel_entry", callID: "call_native_guard_parallel_entry" }
     const contextMessages = toV2History(h.history)
     contextMessages.push(
-        nativeToolCallMessage(
+        v2ToolCallMessage(
             h.sessionID,
             entry.messageID,
             entry.callID,
@@ -2951,17 +2951,17 @@ test("native guard rejects parallel entry and leave next to siblings outside and
             { status: "running", created: 10 },
         ),
     )
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
-    native.requiredTool("enter_housekeeping")
-    native.requiredTool("leave_housekeeping")
-    native.requireGuard()
+    v2Harness.requiredTool("enter_housekeeping")
+    v2Harness.requiredTool("leave_housekeeping")
+    v2Harness.requireGuard()
 
     await assert.rejects(
-        native.guard({
+        v2Harness.guard({
             tool: "multi_tool_use.parallel",
             input: {
                 tool_uses: [
@@ -2972,9 +2972,9 @@ test("native guard rejects parallel entry and leave next to siblings outside and
         }),
         /parallel|separately/i,
     )
-    await native.execute("enter_housekeeping", {}, entry)
+    await v2Harness.execute("enter_housekeeping", {}, entry)
     await assert.rejects(
-        native.guard({
+        v2Harness.guard({
             tool: "multi_tool_use.parallel",
             input: {
                 tool_uses: [
@@ -2986,7 +2986,7 @@ test("native guard rejects parallel entry and leave next to siblings outside and
         /parallel|separately/i,
     )
     await assert.rejects(
-        native.guard({
+        v2Harness.guard({
             tool: "multi_tool_use.parallel",
             input: {
                 tool_uses: [
@@ -3004,22 +3004,22 @@ test("native guard rejects parallel entry and leave next to siblings outside and
         }),
         /parallel|separately/i,
     )
-    await native.execute(
+    await v2Harness.execute(
         "leave_housekeeping",
         { force: true },
         { messageID: "msg_native_guard_parallel_leave", callID: "call_native_guard_parallel_leave" },
     )
 })
 
-test("native completed transcript projection keeps ordinary work and receipts without interior memo text", async (t) => {
+test("v2 completed transcript projection keeps ordinary work and receipts without interior memo text", async (t) => {
     const sessionID = `ses_native_projection_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const entry = { messageID: "msg_native_projection_entry", callID: "call_native_projection_entry" }
     const edit = { messageID: "msg_native_projection_edit", callID: "call_native_projection_edit" }
     const leave = { messageID: "msg_native_projection_leave", callID: "call_native_projection_leave" }
     const contextMessages = toV2History(h.history)
     contextMessages.push(
-        nativeToolCallMessage(
+        v2ToolCallMessage(
             h.sessionID,
             entry.messageID,
             entry.callID,
@@ -3028,23 +3028,23 @@ test("native completed transcript projection keeps ordinary work and receipts wi
             { status: "running", created: 10 },
         ),
     )
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
-    await native.execute("enter_housekeeping", {}, entry)
-    await native.execute(
+    await v2Harness.execute("enter_housekeeping", {}, entry)
+    await v2Harness.execute(
         "edit_memo",
         { action: "append", textItems: ["Interior staged memo text."] },
         edit,
     )
-    native.appendToolCall(edit.messageID, edit.callID, "edit_memo", {
+    v2Harness.appendToolCall(edit.messageID, edit.callID, "edit_memo", {
         action: "append",
         textItems: ["Interior staged memo text."],
     }, { text: "Memo edited.", created: 20 })
-    const receipt = await native.execute("leave_housekeeping", { force: true }, leave)
-    native.appendToolCall(leave.messageID, leave.callID, "leave_housekeeping", { force: true }, {
+    const receipt = await v2Harness.execute("leave_housekeeping", { force: true }, leave)
+    v2Harness.appendToolCall(leave.messageID, leave.callID, "leave_housekeeping", { force: true }, {
         text: receipt,
         created: 30,
     })
@@ -3132,7 +3132,7 @@ test("native completed transcript projection keeps ordinary work and receipts wi
             after,
         ],
     }
-    await native.projectContext(request)
+    await v2Harness.projectContext(request)
 
     assert.deepEqual(request.messages[0], before)
     const projectedEntryResult = request.messages.find(
@@ -3172,10 +3172,10 @@ test("native completed transcript projection keeps ordinary work and receipts wi
     assert.equal(JSON.stringify(request).includes("Interior staged memo text."), false)
 })
 
-test("native system context appends guidance to the last part and preserves its cache and metadata", async (t) => {
+test("v2 system context appends guidance to the last part and preserves its cache and metadata", async (t) => {
     const sessionID = `ses_native_system_append_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
-    const native = await createV2Harness(t, {
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
@@ -3203,7 +3203,7 @@ test("native system context appends guidance to the last part and preserves its 
         options: {},
     }
 
-    await native.projectContext(request)
+    await v2Harness.projectContext(request)
 
     assert.equal(request.system.length, 2)
     assert.deepEqual(request.system[0], firstSource)
@@ -3214,22 +3214,22 @@ test("native system context appends guidance to the last part and preserves its 
     assert.deepEqual(request.system[1].metadata, lastSource.metadata)
     assert.ok(request.system[1].text.startsWith(lastSource.text))
     assert.match(request.system[1].text, /context-constrained environment/)
-    assert.ok(native.context.mock.callCount() > 0)
-    for (const call of native.context.mock.calls)
+    assert.ok(v2Harness.context.mock.callCount() > 0)
+    for (const call of v2Harness.context.mock.calls)
         assert.deepEqual(call.arguments[0], { sessionID: h.sessionID })
-    assert.ok(native.get.mock.callCount() > 0)
-    for (const call of native.get.mock.calls)
+    assert.ok(v2Harness.get.mock.callCount() > 0)
+    for (const call of v2Harness.get.mock.calls)
         assert.deepEqual(call.arguments[0], { sessionID: h.sessionID })
-    assert.deepEqual(native.getAgent.mock.calls.at(-1)?.arguments[0], {
+    assert.deepEqual(v2Harness.getAgent.mock.calls.at(-1)?.arguments[0], {
         agentID: "assistant",
     })
-    assert.equal(native.assertPermission.mock.callCount(), 0)
+    assert.equal(v2Harness.assertPermission.mock.callCount(), 0)
 })
 
-test("native system context fills an empty system array with guidance", async (t) => {
+test("v2 system context fills an empty system array with guidance", async (t) => {
     const sessionID = `ses_native_system_empty_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
-    const native = await createV2Harness(t, {
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
@@ -3243,7 +3243,7 @@ test("native system context fills an empty system array with guidance", async (t
         options: {},
     }
 
-    await native.projectContext(request)
+    await v2Harness.projectContext(request)
 
     assert.equal(request.system.length, 1)
     assert.equal(request.system[0]?.type, "text")
@@ -3252,10 +3252,10 @@ test("native system context fills an empty system array with guidance", async (t
     assert.equal("metadata" in (request.system[0] ?? {}), false)
 })
 
-test("native DCP deny suppresses guidance while keeping tag cleanup and stops", async (t) => {
+test("v2 DCP deny suppresses guidance while keeping tag cleanup and stops", async (t) => {
     const sessionID = `ses_native_system_dcp_deny_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
-    const native = await createV2Harness(t, {
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
@@ -3287,17 +3287,17 @@ test("native DCP deny suppresses guidance while keeping tag cleanup and stops", 
         options: {},
     }
 
-    await native.projectContext(request)
+    await v2Harness.projectContext(request)
 
     assert.deepEqual(request.system, source)
     assert.deepEqual(request.messages[0]?.content, [{ type: "text", text: "Done." }])
     assert.ok(request.options.stop?.some((stop) => stop.startsWith("<dcp-")))
 })
 
-test("native agent deny suppresses guidance after reading the agent rule", async (t) => {
+test("v2 agent deny suppresses guidance after reading the agent rule", async (t) => {
     const sessionID = `ses_native_system_agent_deny_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
-    const native = await createV2Harness(t, {
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
@@ -3314,18 +3314,18 @@ test("native agent deny suppresses guidance after reading the agent rule", async
         options: {},
     }
 
-    await native.projectContext(request)
+    await v2Harness.projectContext(request)
 
     assert.deepEqual(request.system, source)
-    assert.deepEqual(native.getAgent.mock.calls.at(-1)?.arguments[0], {
+    assert.deepEqual(v2Harness.getAgent.mock.calls.at(-1)?.arguments[0], {
         agentID: "assistant",
     })
 })
 
-test("native session deny overrides an earlier agent allow for guidance", async (t) => {
+test("v2 session deny overrides an earlier agent allow for guidance", async (t) => {
     const sessionID = `ses_native_system_session_deny_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
-    const native = await createV2Harness(t, {
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
@@ -3346,19 +3346,19 @@ test("native session deny overrides an earlier agent allow for guidance", async 
         options: {},
     }
 
-    await native.projectContext(request)
+    await v2Harness.projectContext(request)
 
     assert.deepEqual(request.system, source)
-    assert.deepEqual(native.getAgent.mock.calls.at(-1)?.arguments[0], {
+    assert.deepEqual(v2Harness.getAgent.mock.calls.at(-1)?.arguments[0], {
         agentID: "assistant",
     })
-    assert.ok(native.get.mock.callCount() > 0)
+    assert.ok(v2Harness.get.mock.callCount() > 0)
 })
 
-test("native later wildcard allow overrides an earlier session deny for guidance", async (t) => {
+test("v2 later wildcard allow overrides an earlier session deny for guidance", async (t) => {
     const sessionID = `ses_native_system_wildcard_allow_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
-    const native = await createV2Harness(t, {
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
@@ -3379,16 +3379,16 @@ test("native later wildcard allow overrides an earlier session deny for guidance
         options: {},
     }
 
-    await native.projectContext(request)
+    await v2Harness.projectContext(request)
 
     assert.equal(request.system.length, 1)
     assert.match(request.system[0]?.text ?? "", /context-constrained environment/)
 })
 
-test("native resource-specific later allow keeps guidance after an earlier wildcard deny", async (t) => {
+test("v2 resource-specific later allow keeps guidance after an earlier wildcard deny", async (t) => {
     const sessionID = `ses_native_system_resource_allow_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
-    const native = await createV2Harness(t, {
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
@@ -3409,16 +3409,16 @@ test("native resource-specific later allow keeps guidance after an earlier wildc
         options: {},
     }
 
-    await native.projectContext(request)
+    await v2Harness.projectContext(request)
 
     assert.equal(request.system.length, 1)
     assert.match(request.system[0]?.text ?? "", /context-constrained environment/)
 })
 
-test("native ask permission yields guidance without calling permission.assert", async (t) => {
+test("v2 ask permission yields guidance without calling permission.assert", async (t) => {
     const sessionID = `ses_native_system_ask_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
-    const native = await createV2Harness(t, {
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
@@ -3433,17 +3433,17 @@ test("native ask permission yields guidance without calling permission.assert", 
         options: {},
     }
 
-    await native.projectContext(request)
+    await v2Harness.projectContext(request)
 
     assert.equal(request.system.length, 1)
     assert.match(request.system[0]?.text ?? "", /context-constrained environment/)
-    assert.equal(native.assertPermission.mock.callCount(), 0)
+    assert.equal(v2Harness.assertPermission.mock.callCount(), 0)
 })
 
-test("native guidance skips all four internal agent signatures", async (t) => {
+test("v2 guidance skips all four internal agent signatures", async (t) => {
     const sessionID = `ses_native_system_internal_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
-    const native = await createV2Harness(t, {
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
@@ -3466,15 +3466,15 @@ test("native guidance skips all four internal agent signatures", async (t) => {
             options: {},
         }
 
-        await native.projectContext(request)
+        await v2Harness.projectContext(request)
 
         assert.deepEqual(request.system, source, signature)
     }
 })
 
-test("native subagent suppression and allowed subagent rendering follow the configured policy", async (t) => {
+test("v2 subagent suppression and allowed subagent rendering follow the configured policy", async (t) => {
     const sessionID = `ses_native_system_subagent_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const sessionInfo = { id: h.sessionID, parentID: "msg_parent_session" }
 
     const disabled = await createV2Harness(t, {
@@ -3522,10 +3522,10 @@ test("native subagent suppression and allowed subagent rendering follow the conf
     assert.equal(text.includes("Manual mode is enabled."), false)
 })
 
-test("native configured initial manual mode renders the manual extension", async (t) => {
+test("v2 configured initial manual mode renders the manual extension", async (t) => {
     const sessionID = `ses_native_system_manual_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
-    const native = await createV2Harness(t, {
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
@@ -3540,21 +3540,21 @@ test("native configured initial manual mode renders the manual extension", async
         options: {},
     }
 
-    await native.projectContext(request)
+    await v2Harness.projectContext(request)
 
     const text = request.system.map((part) => part.text).join("\n")
     assert.match(text, /context-constrained environment/)
     assert.match(text, /Manual mode is enabled/)
 })
 
-test("native system context propagates metadata read errors", async (t) => {
+test("v2 system context propagates metadata read errors", async (t) => {
     const sessionID = `ses_native_system_metadata_error_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
-    const native = await createV2Harness(t, {
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
-        getError: new Error("native session metadata read failed"),
+        getError: new Error("v2 session metadata read failed"),
     })
     const request = {
         sessionID: h.sessionID,
@@ -3565,17 +3565,17 @@ test("native system context propagates metadata read errors", async (t) => {
         options: {},
     }
 
-    await assert.rejects(native.projectContext(request), /metadata/i)
+    await assert.rejects(v2Harness.projectContext(request), /metadata/i)
 })
 
-test("native system context propagates history read errors", async (t) => {
+test("v2 system context propagates history read errors", async (t) => {
     const sessionID = `ses_native_system_history_error_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
-    const native = await createV2Harness(t, {
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
-        contextError: new Error("native history read failed"),
+        contextError: new Error("v2 history read failed"),
     })
     const request = {
         sessionID: h.sessionID,
@@ -3586,17 +3586,17 @@ test("native system context propagates history read errors", async (t) => {
         options: {},
     }
 
-    await assert.rejects(native.projectContext(request), /history/i)
+    await assert.rejects(v2Harness.projectContext(request), /history/i)
 })
 
-test("native system context propagates agent read errors", async (t) => {
+test("v2 system context propagates agent read errors", async (t) => {
     const sessionID = `ses_native_system_agent_error_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
-    const native = await createV2Harness(t, {
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
-        agentError: new Error("native agent read failed"),
+        agentError: new Error("v2 agent read failed"),
     })
     const request = {
         sessionID: h.sessionID,
@@ -3607,12 +3607,12 @@ test("native system context propagates agent read errors", async (t) => {
         options: {},
     }
 
-    await assert.rejects(native.projectContext(request), /agent/i)
+    await assert.rejects(v2Harness.projectContext(request), /agent/i)
 })
 
-test("native context injects the committed memo at index zero before request messages", async (t) => {
+test("v2 context injects the committed memo at index zero before request messages", async (t) => {
     const sessionID = `ses_native_memo_context_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     await seedCommittedMemo(h, {
         action: "append",
         topics: [
@@ -3623,7 +3623,7 @@ test("native context injects the committed memo at index zero before request mes
             },
         ],
     })
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
@@ -3672,7 +3672,7 @@ test("native context injects the committed memo at index zero before request mes
         options: {},
     }
 
-    await native.projectContext(request)
+    await v2Harness.projectContext(request)
 
     assert.deepEqual(request.messages[0], {
         id: "msg_dcp_memo",
@@ -3694,11 +3694,11 @@ test("native context injects the committed memo at index zero before request mes
     assert.deepEqual((request.messages[3] as any).content[0], sources[2].content[0])
 })
 
-test("native context skips memo injection without a nonempty request user message", async (t) => {
+test("v2 context skips memo injection without a nonempty request user message", async (t) => {
     const sessionID = `ses_native_memo_no_user_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     await seedCommittedMemo(h, { action: "append", textItems: ["Persisted memo."] })
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
@@ -3717,7 +3717,7 @@ test("native context skips memo injection without a nonempty request user messag
         options: {},
     }
 
-    await native.projectContext(withoutUser)
+    await v2Harness.projectContext(withoutUser)
     assert.deepEqual(withoutUser.messages, [assistant])
 
     const emptyUser = {
@@ -3734,14 +3734,14 @@ test("native context skips memo injection without a nonempty request user messag
         options: {},
     }
 
-    await native.projectContext(withEmptyUser)
+    await v2Harness.projectContext(withEmptyUser)
     assert.deepEqual(withEmptyUser.messages, [emptyUser])
 })
 
-test("native context skips memo injection when the committed memo is empty", async (t) => {
+test("v2 context skips memo injection when the committed memo is empty", async (t) => {
     const sessionID = `ses_native_memo_empty_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
-    const native = await createV2Harness(t, {
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
@@ -3768,23 +3768,23 @@ test("native context skips memo injection when the committed memo is empty", asy
         options: {},
     }
 
-    await native.projectContext(request)
+    await v2Harness.projectContext(request)
 
     assert.deepEqual(request.messages, sources)
     assert.equal(request.messages.length, 2)
 })
 
-test("native context injects only the committed memo while read_memo returns the staged memo", async (t) => {
+test("v2 context injects only the committed memo while read_memo returns the staged memo", async (t) => {
     const sessionID = `ses_native_memo_staged_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const contextMessages = await seedCompressedMemoFixture(h)
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
-    assert.ok(native.tool("read_memo"))
-    assert.equal((await native.readMemo()).content, "Committed memo.\nStaged memo.")
+    assert.ok(v2Harness.tool("read_memo"))
+    assert.equal((await v2Harness.readMemo()).content, "Committed memo.\nStaged memo.")
     const user = {
         id: "msg_memo_staged_user",
         role: "user",
@@ -3799,7 +3799,7 @@ test("native context injects only the committed memo while read_memo returns the
         options: {},
     }
 
-    await native.projectContext(request)
+    await v2Harness.projectContext(request)
 
     assert.deepEqual(request.messages[0], {
         id: "msg_dcp_memo",
@@ -3813,22 +3813,22 @@ test("native context injects only the committed memo while read_memo returns the
     assert.equal(text.includes("Staged memo."), false)
 })
 
-test("native context injects each session's committed memo in one setup", async (t) => {
+test("v2 context injects each session's committed memo in one setup", async (t) => {
     const firstID = `ses_native_memo_first_${randomUUID()}`
-    const first = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(firstID) })
+    const first = await createHousekeepingHarness(t, { messages: v2FixtureMessages(firstID) })
     await seedCommittedMemo(first, { action: "append", textItems: ["First session memo."] })
     const secondID = `ses_native_memo_second_${randomUUID()}`
     const second = await createHousekeepingHarness(t, {
-        messages: nativeFixtureMessages(secondID),
+        messages: v2FixtureMessages(secondID),
     })
     await seedCommittedMemo(second, { action: "append", textItems: ["Second session memo."] })
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: first.root,
         sessionID: first.sessionID,
         contextMessages: toV2History(first.history),
     })
-    native.setContextFor(second.sessionID, toV2History(second.history))
-    native.setSessionInfoFor(second.sessionID, { id: second.sessionID })
+    v2Harness.setContextFor(second.sessionID, toV2History(second.history))
+    v2Harness.setSessionInfoFor(second.sessionID, { id: second.sessionID })
     const firstUser = {
         id: "msg_memo_first_user",
         role: "user",
@@ -3856,8 +3856,8 @@ test("native context injects each session's committed memo in one setup", async 
         options: {},
     }
 
-    await native.projectContext(firstRequest)
-    await native.projectContext(secondRequest)
+    await v2Harness.projectContext(firstRequest)
+    await v2Harness.projectContext(secondRequest)
 
     assert.deepEqual(firstRequest.messages[0], {
         id: "msg_dcp_memo",
@@ -3875,11 +3875,11 @@ test("native context injects each session's committed memo in one setup", async 
     assert.equal(JSON.stringify(secondRequest.messages).includes("First session memo."), false)
 })
 
-test("native context repeated projection replaces its own memo injection without duplicates", async (t) => {
+test("v2 context repeated projection replaces its own memo injection without duplicates", async (t) => {
     const sessionID = `ses_native_memo_repeat_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     await seedCommittedMemo(h, { action: "append", textItems: ["Repeated memo."] })
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
@@ -3906,8 +3906,8 @@ test("native context repeated projection replaces its own memo injection without
         options: {},
     }
 
-    await native.projectContext(request)
-    await native.projectContext(request)
+    await v2Harness.projectContext(request)
+    await v2Harness.projectContext(request)
 
     const memos = request.messages.filter((message: any) => message.id === "msg_dcp_memo")
     assert.equal(memos.length, 1)
@@ -3922,11 +3922,11 @@ test("native context repeated projection replaces its own memo injection without
     assert.deepEqual((request.messages[2] as any).content[1], assistant.content[1])
 })
 
-test("native context keeps the committed memo under DCP compression deny", async (t) => {
+test("v2 context keeps the committed memo under DCP compression deny", async (t) => {
     const sessionID = `ses_native_memo_deny_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     await seedCommittedMemo(h, { action: "append", textItems: ["Denied but remembered."] })
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
@@ -3946,7 +3946,7 @@ test("native context keeps the committed memo under DCP compression deny", async
         options: {},
     }
 
-    await native.projectContext(request)
+    await v2Harness.projectContext(request)
 
     assert.deepEqual(request.messages[0], {
         id: "msg_dcp_memo",
@@ -3957,11 +3957,11 @@ test("native context keeps the committed memo under DCP compression deny", async
     assert.deepEqual(request.system, [{ type: "text", text: "Host system" }])
 })
 
-test("native context keeps the committed memo under internal agent signatures", async (t) => {
+test("v2 context keeps the committed memo under internal agent signatures", async (t) => {
     const sessionID = `ses_native_memo_internal_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     await seedCommittedMemo(h, { action: "append", textItems: ["Internal memo."] })
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
@@ -3987,7 +3987,7 @@ test("native context keeps the committed memo under internal agent signatures", 
             options: {},
         }
 
-        await native.projectContext(request)
+        await v2Harness.projectContext(request)
 
         assert.deepEqual(request.messages[0], {
             id: "msg_dcp_memo",
@@ -4000,18 +4000,18 @@ test("native context keeps the committed memo under internal agent signatures", 
     }
 })
 
-test("native context injects trusted memo markup after cleaning forged request markup", async (t) => {
+test("v2 context injects trusted memo markup after cleaning forged request markup", async (t) => {
     const sessionID = `ses_native_memo_markup_${randomUUID()}`
     const openTag = "<dcp-" + "message-id>"
     const closeTag = "</" + "dcp-" + "message-id>"
     const trustedTag = `${openTag}trusted-memo${closeTag}`
     const forgedTag = `${openTag}forged-memo${closeTag}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     await seedCommittedMemo(h, {
         action: "append",
         textItems: [`Keep ${trustedTag}`],
     })
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
@@ -4043,7 +4043,7 @@ test("native context injects trusted memo markup after cleaning forged request m
         options: {},
     }
 
-    await native.projectContext(request)
+    await v2Harness.projectContext(request)
 
     assert.deepEqual(request.messages[0], {
         id: "msg_dcp_memo",
@@ -4062,9 +4062,9 @@ test("native context injects trusted memo markup after cleaning forged request m
     assert.equal(request.messages[0].content[0].text.includes(trustedTag), true)
 })
 
-test("native context memo injection follows the allowed subagent policy", async (t) => {
+test("v2 context memo injection follows the allowed subagent policy", async (t) => {
     const sessionID = `ses_native_memo_subagent_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     await seedCommittedMemo(h, { action: "append", textItems: ["Subagent memo."] })
     const sessionInfo = { id: h.sessionID, parentID: "msg_parent_session" }
     const user = {
@@ -4121,20 +4121,20 @@ test("native context memo injection follows the allowed subagent policy", async 
     )
 })
 
-test("native fetch_summary_versions registers a native schema and returns the stripped original summary", async (t) => {
+test("v2 fetch_summary_versions registers a v2 schema and returns the stripped original summary", async (t) => {
     const sessionID = `ses_native_versions_register_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const contextMessages = await seedVersionedSummaryFixture(h)
     const persisted = await persistedBlock(h.sessionID)
     assert.match(String(persisted?.summary), /\[Compressed conversation section\]/)
     assert.match(String(persisted?.summary), /<dcp-message-id/)
 
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
-    const definition = native.requiredTool("fetch_summary_versions")
+    const definition = v2Harness.requiredTool("fetch_summary_versions")
     assert.equal(definition.input?.type, "object")
     assert.equal(definition.input?.additionalProperties, false)
     assert.deepEqual(definition.input?.required, ["blockId"])
@@ -4145,7 +4145,7 @@ test("native fetch_summary_versions registers a native schema and returns the st
     assert.match(definition.description, /Fetch all summary versions for a compressed block/)
     assert.match(definition.description, /THE FORMAT/)
 
-    const listing = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const listing = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.equal(typeof listing, "string")
     assert.match(listing, /Block #1 — Parser/)
     assert.match(listing, /Status: active/)
@@ -4156,47 +4156,47 @@ test("native fetch_summary_versions registers a native schema and returns the st
     assert.equal(listing.includes("<dcp-message-id"), false)
 
     assert.equal(
-        await native.execute("fetch_summary_versions", { blockId: 1, version: 1 }),
+        await v2Harness.execute("fetch_summary_versions", { blockId: 1, version: 1 }),
         "Block #1 — Parser\nv1 (original):\n\nOriginal parser findings.",
     )
 })
 
-test("native fetch_summary_versions lists committed rewrites and fetches explicit versions", async (t) => {
+test("v2 fetch_summary_versions lists committed rewrites and fetches explicit versions", async (t) => {
     const sessionID = `ses_native_versions_committed_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const contextMessages = await seedVersionedSummaryFixture(h, {
         original: "Original parser findings.",
         committedRewrites: ["First parser rewrite.", "Second parser rewrite."],
     })
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
 
-    const listing = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const listing = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(listing, /Active version: v3 \(rewrite\)/)
     assert.match(listing, /3 version\(s\) available/)
     assert.match(listing, /v1 \(original\): Original parser findings\./)
     assert.match(listing, /v2 \(rewrite\): First parser rewrite\./)
     assert.match(listing, /v3 \(rewrite\): Second parser rewrite\.\s+← active/)
     assert.equal(
-        await native.execute("fetch_summary_versions", { blockId: 1, version: 1 }),
+        await v2Harness.execute("fetch_summary_versions", { blockId: 1, version: 1 }),
         "Block #1 — Parser\nv1 (original):\n\nOriginal parser findings.",
     )
     assert.equal(
-        await native.execute("fetch_summary_versions", { blockId: 1, version: 2 }),
+        await v2Harness.execute("fetch_summary_versions", { blockId: 1, version: 2 }),
         "Block #1 — Parser\nv2 (rewrite):\n\nFirst parser rewrite.",
     )
     assert.equal(
-        await native.execute("fetch_summary_versions", { blockId: 1, version: 3 }),
+        await v2Harness.execute("fetch_summary_versions", { blockId: 1, version: 3 }),
         "Block #1 — Parser\nv3 (rewrite):\n\nSecond parser rewrite.",
     )
 })
 
-test("native fetch_summary_versions reads the staged rewrite and pending buffer without publishing", async (t) => {
+test("v2 fetch_summary_versions reads the staged rewrite and pending buffer without publishing", async (t) => {
     const sessionID = `ses_native_versions_staged_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const contextMessages = await seedVersionedSummaryFixture(h, {
         original: "Original parser findings.",
         stagedRewrite: "Staged parser rewrite.",
@@ -4207,12 +4207,12 @@ test("native fetch_summary_versions reads the staged rewrite and pending buffer 
     assert.deepEqual(before?.summaryVersions, [])
     assert.equal(before?.pendingEditBuffer, undefined)
 
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
-    const first = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const first = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(first, /Active version: v2 \(rewrite\)/)
     assert.match(first, /2 version\(s\) available/)
     assert.match(first, /v1 \(original\): Original parser findings\./)
@@ -4221,11 +4221,11 @@ test("native fetch_summary_versions reads the staged rewrite and pending buffer 
     assert.match(first, /Staged parser rewrite\. Appended detail\./)
     assert.match(first, /pending changes remain staged/)
     assert.equal(
-        await native.execute("fetch_summary_versions", { blockId: 1, version: 2 }),
+        await v2Harness.execute("fetch_summary_versions", { blockId: 1, version: 2 }),
         "Block #1 — Parser\nv2 (rewrite):\n\nStaged parser rewrite.",
     )
 
-    const second = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const second = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.equal(second, first)
     assert.doesNotMatch(second, /3 version\(s\) available/)
     assert.match(second, /Pending edit buffer/)
@@ -4236,32 +4236,32 @@ test("native fetch_summary_versions reads the staged rewrite and pending buffer 
     assert.equal(after?.pendingEditBuffer, undefined)
 })
 
-test("native fetch_summary_versions rejects missing blocks and invalid versions", async (t) => {
+test("v2 fetch_summary_versions rejects missing blocks and invalid versions", async (t) => {
     const sessionID = `ses_native_versions_errors_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const contextMessages = await seedVersionedSummaryFixture(h)
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
 
     await assert.rejects(
-        native.execute("fetch_summary_versions", { blockId: 999 }),
+        v2Harness.execute("fetch_summary_versions", { blockId: 999 }),
         /Block 999 not found/,
     )
     for (const version of [0, -1, 99]) {
         await assert.rejects(
-            native.execute("fetch_summary_versions", { blockId: 1, version }),
+            v2Harness.execute("fetch_summary_versions", { blockId: 1, version }),
             new RegExp(`Version ${version} not found for block 1\\.`),
         )
     }
 })
 
-test("native fetch_summary_versions keeps two persisted sessions isolated in one setup", async (t) => {
+test("v2 fetch_summary_versions keeps two persisted sessions isolated in one setup", async (t) => {
     const firstSessionID = `ses_native_versions_isolated_first_${randomUUID()}`
     const first = await createHousekeepingHarness(t, {
-        messages: nativeFixtureMessages(firstSessionID),
+        messages: v2FixtureMessages(firstSessionID),
     })
     const firstContext = await seedVersionedSummaryFixture(first, {
         original: "First original findings.",
@@ -4269,27 +4269,27 @@ test("native fetch_summary_versions keeps two persisted sessions isolated in one
     })
     const secondSessionID = `ses_native_versions_isolated_second_${randomUUID()}`
     const second = await createHousekeepingHarness(t, {
-        messages: nativeFixtureMessages(secondSessionID),
+        messages: v2FixtureMessages(secondSessionID),
     })
     const secondContext = await seedVersionedSummaryFixture(second, {
         original: "Second original findings.",
         committedRewrites: ["Second rewrite."],
     })
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: first.root,
         sessionID: first.sessionID,
         contextMessages: firstContext,
     })
-    native.setContextFor(second.sessionID, secondContext)
-    native.setSessionInfoFor(first.sessionID, { id: first.sessionID })
-    native.setSessionInfoFor(second.sessionID, { id: second.sessionID })
+    v2Harness.setContextFor(second.sessionID, secondContext)
+    v2Harness.setSessionInfoFor(first.sessionID, { id: first.sessionID })
+    v2Harness.setSessionInfoFor(second.sessionID, { id: second.sessionID })
 
-    const firstListing = await native.execute(
+    const firstListing = await v2Harness.execute(
         "fetch_summary_versions",
         { blockId: 1 },
         { sessionID: first.sessionID },
     )
-    const secondListing = await native.execute(
+    const secondListing = await v2Harness.execute(
         "fetch_summary_versions",
         { blockId: 1 },
         { sessionID: second.sessionID },
@@ -4301,7 +4301,7 @@ test("native fetch_summary_versions keeps two persisted sessions isolated in one
     assert.match(secondListing, /Second rewrite\./)
     assert.equal(secondListing.includes("First"), false)
     assert.equal(
-        await native.execute(
+        await v2Harness.execute(
             "fetch_summary_versions",
             { blockId: 1, version: 2 },
             { sessionID: first.sessionID },
@@ -4309,7 +4309,7 @@ test("native fetch_summary_versions keeps two persisted sessions isolated in one
         "Block #1 — Parser\nv2 (rewrite):\n\nFirst rewrite.",
     )
     assert.equal(
-        await native.execute(
+        await v2Harness.execute(
             "fetch_summary_versions",
             { blockId: 1, version: 2 },
             { sessionID: second.sessionID },
@@ -4318,11 +4318,11 @@ test("native fetch_summary_versions keeps two persisted sessions isolated in one
     )
 })
 
-test("native fetch_summary_versions asserts permission before any session read", async (t) => {
+test("v2 fetch_summary_versions asserts permission before any session read", async (t) => {
     const sessionID = `ses_native_versions_permission_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const contextMessages = await seedVersionedSummaryFixture(h)
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
@@ -4330,20 +4330,20 @@ test("native fetch_summary_versions asserts permission before any session read",
     })
     const messageID = "msg_native_versions_permission"
     const callID = "call_native_versions_permission"
-    native.requiredTool("fetch_summary_versions")
+    v2Harness.requiredTool("fetch_summary_versions")
 
     let returned: unknown
     await assert.rejects(async () => {
-        returned = await native.execute(
+        returned = await v2Harness.execute(
             "fetch_summary_versions",
             { blockId: 1 },
             { messageID, callID },
         )
     }, /permission|denied/i)
     assert.equal(returned, undefined)
-    assert.equal(native.context.mock.callCount(), 0)
-    assert.equal(native.get.mock.callCount(), 0)
-    assert.deepEqual(native.assertPermission.mock.calls.at(-1)?.arguments[0], {
+    assert.equal(v2Harness.context.mock.callCount(), 0)
+    assert.equal(v2Harness.get.mock.callCount(), 0)
+    assert.deepEqual(v2Harness.assertPermission.mock.calls.at(-1)?.arguments[0], {
         sessionID: h.sessionID,
         agent: "assistant",
         action: "fetch_summary_versions",
@@ -4352,16 +4352,16 @@ test("native fetch_summary_versions asserts permission before any session read",
     })
 })
 
-test("native fetch_summary_versions propagates history and metadata read failures", async (t) => {
+test("v2 fetch_summary_versions propagates history and metadata read failures", async (t) => {
     const sessionID = `ses_native_versions_failures_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const contextMessages = await seedVersionedSummaryFixture(h)
 
     const historyFailure = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
-        contextError: new Error("native history read failed"),
+        contextError: new Error("v2 history read failed"),
     })
     assert.ok(historyFailure.tool("fetch_summary_versions"))
     await assert.rejects(
@@ -4373,7 +4373,7 @@ test("native fetch_summary_versions propagates history and metadata read failure
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
-        getError: new Error("native session metadata read failed"),
+        getError: new Error("v2 session metadata read failed"),
     })
     assert.ok(metadataFailure.tool("fetch_summary_versions"))
     await assert.rejects(
@@ -4382,9 +4382,9 @@ test("native fetch_summary_versions propagates history and metadata read failure
     )
 })
 
-test("native fetch_summary_versions follows the subagent policy", async (t) => {
+test("v2 fetch_summary_versions follows the subagent policy", async (t) => {
     const sessionID = `ses_native_versions_subagent_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const contextMessages = await seedVersionedSummaryFixture(h)
     const sessionInfo = { id: h.sessionID, parentID: "msg_parent_session" }
 
@@ -4415,9 +4415,9 @@ test("native fetch_summary_versions follows the subagent policy", async (t) => {
     )
 })
 
-test("native fetch_summary_versions is omitted by DCP deny and disabled setup", async (t) => {
+test("v2 fetch_summary_versions is omitted by DCP deny and disabled setup", async (t) => {
     const sessionID = `ses_native_versions_omitted_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const contextMessages = await seedVersionedSummaryFixture(h)
 
     const denied = await createV2Harness(t, {
@@ -4448,16 +4448,16 @@ function pushV2RunningCall(
     created = 10,
 ): void {
     messages.push(
-        nativeToolCallMessage(sessionID, messageID, callID, name, input, {
+        v2ToolCallMessage(sessionID, messageID, callID, name, input, {
             status: "running",
             created,
         }),
     )
 }
 
-test("native append_summary registers a native schema and stages text over the original summary", async (t) => {
+test("v2 append_summary registers a v2 schema and stages text over the original summary", async (t) => {
     const sessionID = `ses_native_append_register_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const contextMessages = await seedVersionedSummaryFixture(h, {
         original: "Original parser findings.",
     })
@@ -4473,12 +4473,12 @@ test("native append_summary registers a native schema and stages text over the o
     assert.equal(before?.activeVersionIndex, 1)
     assert.deepEqual(before?.summaryVersions, [])
 
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
-    const definition = native.requiredTool("append_summary")
+    const definition = v2Harness.requiredTool("append_summary")
     assert.equal(definition.input?.type, "object")
     assert.equal(definition.input?.additionalProperties, false)
     assert.equal(definition.input?.required?.length, 2)
@@ -4490,19 +4490,19 @@ test("native append_summary registers a native schema and stages text over the o
     assert.match(definition.description, /Append text to a block's summary editing buffer/)
     assert.match(definition.description, /THE FORMAT/)
 
-    await native.execute("enter_housekeeping", {}, entry)
+    await v2Harness.execute("enter_housekeeping", {}, entry)
     const append = {
         messageID: "msg_native_append_stage",
         callID: "call_native_append_stage",
     }
-    const result = await native.execute(
+    const result = await v2Harness.execute(
         "append_summary",
         { blockId: 1, text: " Added detail." },
         append,
     )
     assert.match(result, /Appended to summary for block 1/)
     assert.match(result, /staged/)
-    native.appendToolCall(
+    v2Harness.appendToolCall(
         append.messageID,
         append.callID,
         "append_summary",
@@ -4510,7 +4510,7 @@ test("native append_summary registers a native schema and stages text over the o
         { text: result, created: 20 },
     )
 
-    const listing = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const listing = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(listing, /Pending edit buffer/)
     assert.match(listing, /Original parser findings\. Added detail\./)
     assert.match(listing, /1 version\(s\) available/)
@@ -4521,9 +4521,9 @@ test("native append_summary registers a native schema and stages text over the o
     assert.equal(after?.pendingEditBuffer, undefined)
 })
 
-test("native append_summary accumulates successive appends into one pending buffer", async (t) => {
+test("v2 append_summary accumulates successive appends into one pending buffer", async (t) => {
     const sessionID = `ses_native_append_accumulate_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const contextMessages = await seedVersionedSummaryFixture(h, {
         original: "Original parser findings.",
     })
@@ -4538,23 +4538,23 @@ test("native append_summary accumulates successive appends into one pending buff
         entry.callID,
         "enter_housekeeping",
     )
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
-    await native.execute("enter_housekeeping", {}, entry)
+    await v2Harness.execute("enter_housekeeping", {}, entry)
 
     const first = {
         messageID: "msg_native_append_accumulate_first",
         callID: "call_native_append_accumulate_first",
     }
-    const firstResult = await native.execute(
+    const firstResult = await v2Harness.execute(
         "append_summary",
         { blockId: 1, text: " First." },
         first,
     )
-    native.appendToolCall(
+    v2Harness.appendToolCall(
         first.messageID,
         first.callID,
         "append_summary",
@@ -4565,12 +4565,12 @@ test("native append_summary accumulates successive appends into one pending buff
         messageID: "msg_native_append_accumulate_second",
         callID: "call_native_append_accumulate_second",
     }
-    const secondResult = await native.execute(
+    const secondResult = await v2Harness.execute(
         "append_summary",
         { blockId: 1, text: " Second." },
         second,
     )
-    native.appendToolCall(
+    v2Harness.appendToolCall(
         second.messageID,
         second.callID,
         "append_summary",
@@ -4578,14 +4578,14 @@ test("native append_summary accumulates successive appends into one pending buff
         { text: secondResult, created: 30 },
     )
 
-    const listing = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const listing = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(listing, /Original parser findings\. First\. Second\./)
     assert.match(listing, /1 version\(s\) available/)
 })
 
-test("native append_summary retries the same message and call once, including a fresh native setup", async (t) => {
+test("v2 append_summary retries the same message and call once, including a fresh v2 setup", async (t) => {
     const sessionID = `ses_native_append_retry_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const contextMessages = await seedVersionedSummaryFixture(h, {
         original: "Original parser findings.",
     })
@@ -4600,33 +4600,33 @@ test("native append_summary retries the same message and call once, including a 
         entry.callID,
         "enter_housekeeping",
     )
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
-    await native.execute("enter_housekeeping", {}, entry)
+    await v2Harness.execute("enter_housekeeping", {}, entry)
 
     const append = {
         messageID: "msg_native_append_retry_call",
         callID: "call_native_append_retry_call",
     }
     const input = { blockId: 1, text: " Retry-safe detail." }
-    const firstResult = await native.execute("append_summary", input, append)
-    native.appendToolCall(append.messageID, append.callID, "append_summary", input, {
+    const firstResult = await v2Harness.execute("append_summary", input, append)
+    v2Harness.appendToolCall(append.messageID, append.callID, "append_summary", input, {
         text: firstResult,
         created: 20,
     })
-    const before = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const before = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(before, /Original parser findings\. Retry-safe detail\./)
 
-    assert.equal(await native.execute("append_summary", input, append), firstResult)
-    assert.equal(await native.execute("fetch_summary_versions", { blockId: 1 }), before)
+    assert.equal(await v2Harness.execute("append_summary", input, append), firstResult)
+    assert.equal(await v2Harness.execute("fetch_summary_versions", { blockId: 1 }), before)
 
     const fresh = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
-        contextMessages: native.getContext(),
+        contextMessages: v2Harness.getContext(),
     })
     assert.equal(await fresh.execute("append_summary", input, append), firstResult)
     assert.equal(await fresh.execute("fetch_summary_versions", { blockId: 1 }), before)
@@ -4636,9 +4636,9 @@ test("native append_summary retries the same message and call once, including a 
     assert.deepEqual(after?.summaryVersions, [])
 })
 
-test("native append_summary applies the same text again from a different call", async (t) => {
+test("v2 append_summary applies the same text again from a different call", async (t) => {
     const sessionID = `ses_native_append_distinct_call_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const contextMessages = await seedVersionedSummaryFixture(h, {
         original: "Original parser findings.",
     })
@@ -4653,30 +4653,30 @@ test("native append_summary applies the same text again from a different call", 
         entry.callID,
         "enter_housekeeping",
     )
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
-    await native.execute("enter_housekeeping", {}, entry)
+    await v2Harness.execute("enter_housekeeping", {}, entry)
 
     for (const [index, callID] of ["call_native_append_repeat_first", "call_native_append_repeat_second"].entries()) {
         const messageID = `msg_native_append_repeat_${index}`
         const input = { blockId: 1, text: " Repeated detail." }
-        const result = await native.execute("append_summary", input, { messageID, callID })
-        native.appendToolCall(messageID, callID, "append_summary", input, {
+        const result = await v2Harness.execute("append_summary", input, { messageID, callID })
+        v2Harness.appendToolCall(messageID, callID, "append_summary", input, {
             text: result,
             created: 20 + index,
         })
     }
 
-    const listing = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const listing = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(listing, /Original parser findings\. Repeated detail\. Repeated detail\./)
 })
 
-test("native forced leave commits one version from the staged append and a fresh setup sees it committed", async (t) => {
+test("v2 forced leave commits one version from the staged append and a fresh setup sees it committed", async (t) => {
     const sessionID = `ses_native_append_leave_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const contextMessages = await seedVersionedSummaryFixture(h, {
         original: "Original parser findings.",
     })
@@ -4691,20 +4691,20 @@ test("native forced leave commits one version from the staged append and a fresh
         entry.callID,
         "enter_housekeeping",
     )
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
-    await native.execute("enter_housekeeping", {}, entry)
+    await v2Harness.execute("enter_housekeeping", {}, entry)
 
     const append = {
         messageID: "msg_native_append_leave_append",
         callID: "call_native_append_leave_append",
     }
     const appendInput = { blockId: 1, text: " Added detail." }
-    const appendResult = await native.execute("append_summary", appendInput, append)
-    native.appendToolCall(append.messageID, append.callID, "append_summary", appendInput, {
+    const appendResult = await v2Harness.execute("append_summary", appendInput, append)
+    v2Harness.appendToolCall(append.messageID, append.callID, "append_summary", appendInput, {
         text: appendResult,
         created: 20,
     })
@@ -4716,10 +4716,10 @@ test("native forced leave commits one version from the staged append and a fresh
         messageID: "msg_native_append_leave_leave",
         callID: "call_native_append_leave_leave",
     }
-    const receipt = await native.execute("leave_housekeeping", { force: true }, leave)
+    const receipt = await v2Harness.execute("leave_housekeeping", { force: true }, leave)
     assert.match(receipt, /Housekeeping complete/)
     assert.match(receipt, /b1 v2/)
-    native.appendToolCall(
+    v2Harness.appendToolCall(
         leave.messageID,
         leave.callID,
         "leave_housekeeping",
@@ -4735,7 +4735,7 @@ test("native forced leave commits one version from the staged append and a fresh
     const fresh = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
-        contextMessages: native.getContext(),
+        contextMessages: v2Harness.getContext(),
     })
     const listing = await fresh.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(listing, /Active version: v2 \(rewrite\)/)
@@ -4748,20 +4748,20 @@ test("native forced leave commits one version from the staged append and a fresh
     )
 })
 
-test("native append_summary requires an active housekeeping transaction", async (t) => {
+test("v2 append_summary requires an active housekeeping transaction", async (t) => {
     const sessionID = `ses_native_append_no_entry_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const contextMessages = await seedVersionedSummaryFixture(h, {
         original: "Original parser findings.",
     })
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
 
     await assert.rejects(
-        native.execute(
+        v2Harness.execute(
             "append_summary",
             { blockId: 1, text: " No entry." },
             { messageID: "msg_native_append_no_entry", callID: "call_native_append_no_entry" },
@@ -4773,9 +4773,9 @@ test("native append_summary requires an active housekeeping transaction", async 
     assert.deepEqual(persisted?.summaryVersions, [])
 })
 
-test("native append_summary rejects a missing block without corrupting the staged buffer", async (t) => {
+test("v2 append_summary rejects a missing block without corrupting the staged buffer", async (t) => {
     const sessionID = `ses_native_append_missing_block_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const contextMessages = await seedVersionedSummaryFixture(h, {
         original: "Original parser findings.",
     })
@@ -4790,33 +4790,33 @@ test("native append_summary rejects a missing block without corrupting the stage
         entry.callID,
         "enter_housekeeping",
     )
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
-    await native.execute("enter_housekeeping", {}, entry)
+    await v2Harness.execute("enter_housekeeping", {}, entry)
 
     const append = {
         messageID: "msg_native_append_missing_retained",
         callID: "call_native_append_missing_retained",
     }
     const input = { blockId: 1, text: " Retained detail." }
-    const result = await native.execute("append_summary", input, append)
-    native.appendToolCall(append.messageID, append.callID, "append_summary", input, {
+    const result = await v2Harness.execute("append_summary", input, append)
+    v2Harness.appendToolCall(append.messageID, append.callID, "append_summary", input, {
         text: result,
         created: 20,
     })
 
     await assert.rejects(
-        native.execute(
+        v2Harness.execute(
             "append_summary",
             { blockId: 999, text: " Wrong block." },
             { messageID: "msg_native_append_missing_block", callID: "call_native_append_missing_block" },
         ),
         /Block 999 not found/,
     )
-    const listing = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const listing = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(listing, /Original parser findings\. Retained detail\./)
     assert.doesNotMatch(listing, /Wrong block\./)
 
@@ -4824,8 +4824,8 @@ test("native append_summary rejects a missing block without corrupting the stage
         messageID: "msg_native_append_missing_leave",
         callID: "call_native_append_missing_leave",
     }
-    const receipt = await native.execute("leave_housekeeping", { force: true }, leave)
-    native.appendToolCall(
+    const receipt = await v2Harness.execute("leave_housekeeping", { force: true }, leave)
+    v2Harness.appendToolCall(
         leave.messageID,
         leave.callID,
         "leave_housekeeping",
@@ -4837,9 +4837,9 @@ test("native append_summary rejects a missing block without corrupting the stage
     assert.deepEqual(committed?.summaryVersions, ["Original parser findings. Retained detail."])
 })
 
-test("native append_summary accepts empty text and preserves the current summary text", async (t) => {
+test("v2 append_summary accepts empty text and preserves the current summary text", async (t) => {
     const sessionID = `ses_native_append_empty_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const contextMessages = await seedVersionedSummaryFixture(h, {
         original: "Original parser findings.",
     })
@@ -4854,26 +4854,26 @@ test("native append_summary accepts empty text and preserves the current summary
         entry.callID,
         "enter_housekeeping",
     )
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
-    await native.execute("enter_housekeeping", {}, entry)
+    await v2Harness.execute("enter_housekeeping", {}, entry)
 
     const append = {
         messageID: "msg_native_append_empty_append",
         callID: "call_native_append_empty_append",
     }
     const input = { blockId: 1, text: "" }
-    const result = await native.execute("append_summary", input, append)
+    const result = await v2Harness.execute("append_summary", input, append)
     assert.match(result, /Appended to summary for block 1/)
-    native.appendToolCall(append.messageID, append.callID, "append_summary", input, {
+    v2Harness.appendToolCall(append.messageID, append.callID, "append_summary", input, {
         text: result,
         created: 20,
     })
 
-    const listing = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const listing = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(listing, /Pending edit buffer/)
     assert.match(listing, /Original parser findings\./)
     assert.doesNotMatch(listing, /Added/)
@@ -4882,8 +4882,8 @@ test("native append_summary accepts empty text and preserves the current summary
         messageID: "msg_native_append_empty_leave",
         callID: "call_native_append_empty_leave",
     }
-    const receipt = await native.execute("leave_housekeeping", { force: true }, leave)
-    native.appendToolCall(
+    const receipt = await v2Harness.execute("leave_housekeeping", { force: true }, leave)
+    v2Harness.appendToolCall(
         leave.messageID,
         leave.callID,
         "leave_housekeeping",
@@ -4895,17 +4895,17 @@ test("native append_summary accepts empty text and preserves the current summary
     assert.deepEqual(committed?.summaryVersions, ["Original parser findings."])
 })
 
-test("native append_summary keeps two sessions' staged buffers isolated in one setup", async (t) => {
+test("v2 append_summary keeps two sessions' staged buffers isolated in one setup", async (t) => {
     const firstSessionID = `ses_native_append_isolated_first_${randomUUID()}`
     const first = await createHousekeepingHarness(t, {
-        messages: nativeFixtureMessages(firstSessionID),
+        messages: v2FixtureMessages(firstSessionID),
     })
     const firstContext = await seedVersionedSummaryFixture(first, {
         original: "First original findings.",
     })
     const secondSessionID = `ses_native_append_isolated_second_${randomUUID()}`
     const second = await createHousekeepingHarness(t, {
-        messages: nativeFixtureMessages(secondSessionID),
+        messages: v2FixtureMessages(secondSessionID),
     })
     const secondContext = await seedVersionedSummaryFixture(second, {
         original: "Second original findings.",
@@ -4933,17 +4933,17 @@ test("native append_summary keeps two sessions' staged buffers isolated in one s
         "enter_housekeeping",
     )
 
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: first.root,
         sessionID: first.sessionID,
         contextMessages: firstContext,
     })
-    native.setContextFor(second.sessionID, secondContext)
-    native.setSessionInfoFor(first.sessionID, { id: first.sessionID })
-    native.setSessionInfoFor(second.sessionID, { id: second.sessionID })
+    v2Harness.setContextFor(second.sessionID, secondContext)
+    v2Harness.setSessionInfoFor(first.sessionID, { id: first.sessionID })
+    v2Harness.setSessionInfoFor(second.sessionID, { id: second.sessionID })
 
-    await native.execute("enter_housekeeping", {}, firstEntry)
-    await native.execute(
+    await v2Harness.execute("enter_housekeeping", {}, firstEntry)
+    await v2Harness.execute(
         "enter_housekeeping",
         {},
         { ...secondEntry, sessionID: second.sessionID },
@@ -4953,8 +4953,8 @@ test("native append_summary keeps two sessions' staged buffers isolated in one s
         callID: "call_native_append_isolated_first_append",
     }
     const firstInput = { blockId: 1, text: " First appended detail." }
-    const firstResult = await native.execute("append_summary", firstInput, firstAppend)
-    native.appendToolCall(
+    const firstResult = await v2Harness.execute("append_summary", firstInput, firstAppend)
+    v2Harness.appendToolCall(
         firstAppend.messageID,
         firstAppend.callID,
         "append_summary",
@@ -4966,11 +4966,11 @@ test("native append_summary keeps two sessions' staged buffers isolated in one s
         callID: "call_native_append_isolated_second_append",
     }
     const secondInput = { blockId: 1, text: " Second appended detail." }
-    const secondResult = await native.execute("append_summary", secondInput, {
+    const secondResult = await v2Harness.execute("append_summary", secondInput, {
         ...secondAppend,
         sessionID: second.sessionID,
     })
-    native.appendToolCall(
+    v2Harness.appendToolCall(
         secondAppend.messageID,
         secondAppend.callID,
         "append_summary",
@@ -4978,12 +4978,12 @@ test("native append_summary keeps two sessions' staged buffers isolated in one s
         { sessionID: second.sessionID, text: secondResult, created: 20 },
     )
 
-    const firstListing = await native.execute(
+    const firstListing = await v2Harness.execute(
         "fetch_summary_versions",
         { blockId: 1 },
         { sessionID: first.sessionID },
     )
-    const secondListing = await native.execute(
+    const secondListing = await v2Harness.execute(
         "fetch_summary_versions",
         { blockId: 1 },
         { sessionID: second.sessionID },
@@ -4994,13 +4994,13 @@ test("native append_summary keeps two sessions' staged buffers isolated in one s
     assert.equal(secondListing.includes("First"), false)
 })
 
-test("native append_summary asserts permission before any session read and reports its native source", async (t) => {
+test("v2 append_summary asserts permission before any session read and reports its v2 source", async (t) => {
     const sessionID = `ses_native_append_permission_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const contextMessages = await seedVersionedSummaryFixture(h, {
         original: "Original parser findings.",
     })
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
@@ -5008,20 +5008,20 @@ test("native append_summary asserts permission before any session read and repor
     })
     const messageID = "msg_native_append_permission"
     const callID = "call_native_append_permission"
-    native.requiredTool("append_summary")
+    v2Harness.requiredTool("append_summary")
 
     let returned: unknown
     await assert.rejects(async () => {
-        returned = await native.execute(
+        returned = await v2Harness.execute(
             "append_summary",
             { blockId: 1, text: " Denied detail." },
             { messageID, callID },
         )
     }, /permission|denied/i)
     assert.equal(returned, undefined)
-    assert.equal(native.context.mock.callCount(), 0)
-    assert.equal(native.get.mock.callCount(), 0)
-    assert.deepEqual(native.assertPermission.mock.calls.at(-1)?.arguments[0], {
+    assert.equal(v2Harness.context.mock.callCount(), 0)
+    assert.equal(v2Harness.get.mock.callCount(), 0)
+    assert.deepEqual(v2Harness.assertPermission.mock.calls.at(-1)?.arguments[0], {
         sessionID: h.sessionID,
         agent: "assistant",
         action: "append_summary",
@@ -5030,9 +5030,9 @@ test("native append_summary asserts permission before any session read and repor
     })
 })
 
-test("native append_summary propagates history and metadata read failures", async (t) => {
+test("v2 append_summary propagates history and metadata read failures", async (t) => {
     const sessionID = `ses_native_append_failures_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const contextMessages = await seedVersionedSummaryFixture(h, {
         original: "Original parser findings.",
     })
@@ -5041,7 +5041,7 @@ test("native append_summary propagates history and metadata read failures", asyn
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
-        contextError: new Error("native history read failed"),
+        contextError: new Error("v2 history read failed"),
     })
     assert.ok(historyFailure.tool("append_summary"))
     await assert.rejects(
@@ -5053,7 +5053,7 @@ test("native append_summary propagates history and metadata read failures", asyn
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
-        getError: new Error("native session metadata read failed"),
+        getError: new Error("v2 session metadata read failed"),
     })
     assert.ok(metadataFailure.tool("append_summary"))
     await assert.rejects(
@@ -5062,9 +5062,9 @@ test("native append_summary propagates history and metadata read failures", asyn
     )
 })
 
-test("native append_summary follows the subagent policy", async (t) => {
+test("v2 append_summary follows the subagent policy", async (t) => {
     const sessionID = `ses_native_append_subagent_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const contextMessages = await seedVersionedSummaryFixture(h, {
         original: "Original parser findings.",
     })
@@ -5118,9 +5118,9 @@ test("native append_summary follows the subagent policy", async (t) => {
     )
 })
 
-test("native append_summary is omitted by DCP deny and disabled setup", async (t) => {
+test("v2 append_summary is omitted by DCP deny and disabled setup", async (t) => {
     const sessionID = `ses_native_append_omitted_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const contextMessages = await seedVersionedSummaryFixture(h, {
         original: "Original parser findings.",
     })
@@ -5148,7 +5148,7 @@ async function seedV2EditCommittedBlock(
     options: { original?: string; committedRewrites?: string[] } = {},
 ) {
     const sessionID = `ses_native_edit_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const contextMessages = await seedVersionedSummaryFixture(h, options)
     return { h, contextMessages }
 }
@@ -5171,18 +5171,18 @@ async function enterV2EditTransaction(
         entry.callID,
         "enter_housekeeping",
     )
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
         ...options,
     })
-    await native.execute("enter_housekeeping", {}, entry)
-    return { native, entry }
+    await v2Harness.execute("enter_housekeeping", {}, entry)
+    return { v2Harness, entry }
 }
 
 async function recordV2ToolResult(
-    native: Awaited<ReturnType<typeof createV2Harness>>,
+    v2Harness: Awaited<ReturnType<typeof createV2Harness>>,
     name:
         | "edit_summary"
         | "append_summary"
@@ -5192,8 +5192,8 @@ async function recordV2ToolResult(
     input: Record<string, unknown>,
     identity: { messageID: string; callID: string; sessionID?: string; created?: number },
 ): Promise<string> {
-    const result = await native.execute(name, input, identity)
-    native.appendToolCall(identity.messageID, identity.callID, name, input, {
+    const result = await v2Harness.execute(name, input, identity)
+    v2Harness.appendToolCall(identity.messageID, identity.callID, name, input, {
         ...(identity.sessionID === undefined ? {} : { sessionID: identity.sessionID }),
         text: result,
         created: identity.created ?? 20,
@@ -5201,10 +5201,10 @@ async function recordV2ToolResult(
     return result
 }
 
-test("native edit_summary registers a native schema and stages an edited summary", async (t) => {
+test("v2 edit_summary registers a v2 schema and stages an edited summary", async (t) => {
     const { h, contextMessages } = await seedV2EditCommittedBlock(t)
-    const { native } = await enterV2EditTransaction(t, h, contextMessages)
-    const definition = native.requiredTool("edit_summary")
+    const { v2Harness } = await enterV2EditTransaction(t, h, contextMessages)
+    const definition = v2Harness.requiredTool("edit_summary")
     assert.equal(definition.input?.type, "object")
     assert.equal(definition.input?.additionalProperties, false)
     assert.equal(definition.input?.required?.length, 3)
@@ -5225,7 +5225,7 @@ test("native edit_summary registers a native schema and stages an edited summary
         callID: "call_native_edit_register",
     }
     const result = await recordV2ToolResult(
-        native,
+        v2Harness,
         "edit_summary",
         { blockId: 1, oldString: "parser", newString: "Lexer" },
         edit,
@@ -5233,7 +5233,7 @@ test("native edit_summary registers a native schema and stages an edited summary
     assert.match(result, /Edited summary for block 1/)
     assert.match(result, /staged/)
 
-    const listing = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const listing = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(listing, /Pending edit buffer/)
     assert.match(listing, /Original Lexer findings\./)
 
@@ -5244,11 +5244,11 @@ test("native edit_summary registers a native schema and stages an edited summary
 
 for (const replaceAll of [undefined, false]) {
     const label = replaceAll === undefined ? "omitted" : "false"
-    test(`native edit_summary replaces only the first occurrence when replaceAll is ${label}`, async (t) => {
+    test(`v2 edit_summary replaces only the first occurrence when replaceAll is ${label}`, async (t) => {
         const { h, contextMessages } = await seedV2EditCommittedBlock(t)
-        const { native } = await enterV2EditTransaction(t, h, contextMessages)
+        const { v2Harness } = await enterV2EditTransaction(t, h, contextMessages)
         await recordV2ToolResult(
-            native,
+            v2Harness,
             "append_summary",
             { blockId: 1, text: " Alpha Alpha tail." },
             {
@@ -5260,22 +5260,22 @@ for (const replaceAll of [undefined, false]) {
             replaceAll === undefined
                 ? { blockId: 1, oldString: "Alpha", newString: "Beta" }
                 : { blockId: 1, oldString: "Alpha", newString: "Beta", replaceAll }
-        await recordV2ToolResult(native, "edit_summary", input, {
+        await recordV2ToolResult(v2Harness, "edit_summary", input, {
             messageID: `msg_native_edit_first_edit_${label}`,
             callID: `call_native_edit_first_edit_${label}`,
         })
 
-        const listing = await native.execute("fetch_summary_versions", { blockId: 1 })
+        const listing = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
         assert.match(listing, /Original parser findings\. Beta Alpha tail\./)
         assert.doesNotMatch(listing, /Beta Beta tail\./)
     })
 }
 
-test("native edit_summary replaces every occurrence when replaceAll is true", async (t) => {
+test("v2 edit_summary replaces every occurrence when replaceAll is true", async (t) => {
     const { h, contextMessages } = await seedV2EditCommittedBlock(t)
-    const { native } = await enterV2EditTransaction(t, h, contextMessages)
+    const { v2Harness } = await enterV2EditTransaction(t, h, contextMessages)
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "append_summary",
         { blockId: 1, text: " Alpha Alpha tail." },
         {
@@ -5284,7 +5284,7 @@ test("native edit_summary replaces every occurrence when replaceAll is true", as
         },
     )
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "edit_summary",
         { blockId: 1, oldString: "Alpha", newString: "Beta", replaceAll: true },
         {
@@ -5293,16 +5293,16 @@ test("native edit_summary replaces every occurrence when replaceAll is true", as
         },
     )
 
-    const listing = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const listing = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(listing, /Original parser findings\. Beta Beta tail\./)
     assert.doesNotMatch(listing, /Beta Alpha tail\./)
 })
 
-test("native edit_summary edits a buffer produced by an earlier append and edit", async (t) => {
+test("v2 edit_summary edits a buffer produced by an earlier append and edit", async (t) => {
     const { h, contextMessages } = await seedV2EditCommittedBlock(t)
-    const { native } = await enterV2EditTransaction(t, h, contextMessages)
+    const { v2Harness } = await enterV2EditTransaction(t, h, contextMessages)
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "append_summary",
         { blockId: 1, text: " Red Red tail." },
         {
@@ -5311,7 +5311,7 @@ test("native edit_summary edits a buffer produced by an earlier append and edit"
         },
     )
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "edit_summary",
         { blockId: 1, oldString: "Red", newString: "Green", replaceAll: false },
         {
@@ -5321,7 +5321,7 @@ test("native edit_summary edits a buffer produced by an earlier append and edit"
         },
     )
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "edit_summary",
         { blockId: 1, oldString: "Red", newString: "Blue", replaceAll: false },
         {
@@ -5331,16 +5331,16 @@ test("native edit_summary edits a buffer produced by an earlier append and edit"
         },
     )
 
-    const listing = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const listing = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(listing, /Original parser findings\. Green Blue tail\./)
 
     const leave = {
         messageID: "msg_native_edit_chain_leave",
         callID: "call_native_edit_chain_leave",
     }
-    const receipt = await native.execute("leave_housekeeping", { force: true }, leave)
+    const receipt = await v2Harness.execute("leave_housekeeping", { force: true }, leave)
     assert.match(receipt, /b1 v2/)
-    native.appendToolCall(
+    v2Harness.appendToolCall(
         leave.messageID,
         leave.callID,
         "leave_housekeeping",
@@ -5355,11 +5355,11 @@ test("native edit_summary edits a buffer produced by an earlier append and edit"
     ])
 })
 
-test("native edit_summary retries the same message and call once, including a fresh native setup", async (t) => {
+test("v2 edit_summary retries the same message and call once, including a fresh v2 setup", async (t) => {
     const { h, contextMessages } = await seedV2EditCommittedBlock(t)
-    const { native } = await enterV2EditTransaction(t, h, contextMessages)
+    const { v2Harness } = await enterV2EditTransaction(t, h, contextMessages)
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "append_summary",
         { blockId: 1, text: " Token Token detail." },
         {
@@ -5372,17 +5372,17 @@ test("native edit_summary retries the same message and call once, including a fr
         callID: "call_native_edit_retry_call",
     }
     const input = { blockId: 1, oldString: "Token", newString: "Mark" }
-    const firstResult = await recordV2ToolResult(native, "edit_summary", input, edit)
-    const before = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const firstResult = await recordV2ToolResult(v2Harness, "edit_summary", input, edit)
+    const before = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(before, /Original parser findings\. Mark Token detail\./)
 
-    assert.equal(await native.execute("edit_summary", input, edit), firstResult)
-    assert.equal(await native.execute("fetch_summary_versions", { blockId: 1 }), before)
+    assert.equal(await v2Harness.execute("edit_summary", input, edit), firstResult)
+    assert.equal(await v2Harness.execute("fetch_summary_versions", { blockId: 1 }), before)
 
     const fresh = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
-        contextMessages: native.getContext(),
+        contextMessages: v2Harness.getContext(),
     })
     assert.equal(await fresh.execute("edit_summary", input, edit), firstResult)
     assert.equal(await fresh.execute("fetch_summary_versions", { blockId: 1 }), before)
@@ -5393,11 +5393,11 @@ test("native edit_summary retries the same message and call once, including a fr
     assert.deepEqual(after?.summaryVersions, [])
 })
 
-test("native edit_summary applies a distinct call again while the source text still matches", async (t) => {
+test("v2 edit_summary applies a distinct call again while the source text still matches", async (t) => {
     const { h, contextMessages } = await seedV2EditCommittedBlock(t)
-    const { native } = await enterV2EditTransaction(t, h, contextMessages)
+    const { v2Harness } = await enterV2EditTransaction(t, h, contextMessages)
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "append_summary",
         { blockId: 1, text: " Token Token detail." },
         {
@@ -5410,25 +5410,25 @@ test("native edit_summary applies a distinct call again while the source text st
         "call_native_edit_repeat_second",
     ].entries()) {
         await recordV2ToolResult(
-            native,
+            v2Harness,
             "edit_summary",
             { blockId: 1, oldString: "Token", newString: "Mark" },
             { messageID: `msg_native_edit_repeat_${index}`, callID, created: 20 + index },
         )
     }
 
-    const listing = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const listing = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(listing, /Original parser findings\. Mark Mark detail\./)
 })
 
-test("native edit_summary leaves committed versions unchanged until a forced leave publishes one combined version", async (t) => {
+test("v2 edit_summary leaves committed versions unchanged until a forced leave publishes one combined version", async (t) => {
     const { h, contextMessages } = await seedV2EditCommittedBlock(t, {
         original: "Original parser findings.",
         committedRewrites: ["First parser rewrite."],
     })
-    const { native } = await enterV2EditTransaction(t, h, contextMessages)
+    const { v2Harness } = await enterV2EditTransaction(t, h, contextMessages)
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "append_summary",
         { blockId: 1, text: " Alpha Alpha tail." },
         {
@@ -5437,7 +5437,7 @@ test("native edit_summary leaves committed versions unchanged until a forced lea
         },
     )
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "edit_summary",
         { blockId: 1, oldString: "Alpha", newString: "Beta", replaceAll: true },
         {
@@ -5446,7 +5446,7 @@ test("native edit_summary leaves committed versions unchanged until a forced lea
         },
     )
 
-    const staged = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const staged = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(staged, /Active version: v2 \(rewrite\)/)
     assert.match(staged, /2 version\(s\) available/)
     assert.match(staged, /Pending edit buffer/)
@@ -5457,11 +5457,11 @@ test("native edit_summary leaves committed versions unchanged until a forced lea
     assert.deepEqual(before?.summaryVersions, ["First parser rewrite."])
     assert.equal(before?.pendingEditBuffer, undefined)
     assert.equal(
-        await native.execute("fetch_summary_versions", { blockId: 1, version: 1 }),
+        await v2Harness.execute("fetch_summary_versions", { blockId: 1, version: 1 }),
         "Block #1 — Parser\nv1 (original):\n\nOriginal parser findings.",
     )
     assert.equal(
-        await native.execute("fetch_summary_versions", { blockId: 1, version: 2 }),
+        await v2Harness.execute("fetch_summary_versions", { blockId: 1, version: 2 }),
         "Block #1 — Parser\nv2 (rewrite):\n\nFirst parser rewrite.",
     )
 
@@ -5469,9 +5469,9 @@ test("native edit_summary leaves committed versions unchanged until a forced lea
         messageID: "msg_native_edit_leave_leave",
         callID: "call_native_edit_leave_leave",
     }
-    const receipt = await native.execute("leave_housekeeping", { force: true }, leave)
+    const receipt = await v2Harness.execute("leave_housekeeping", { force: true }, leave)
     assert.match(receipt, /b1 v3/)
-    native.appendToolCall(
+    v2Harness.appendToolCall(
         leave.messageID,
         leave.callID,
         "leave_housekeeping",
@@ -5490,7 +5490,7 @@ test("native edit_summary leaves committed versions unchanged until a forced lea
     const fresh = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
-        contextMessages: native.getContext(),
+        contextMessages: v2Harness.getContext(),
     })
     const listing = await fresh.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(listing, /Active version: v3 \(rewrite\)/)
@@ -5502,16 +5502,16 @@ test("native edit_summary leaves committed versions unchanged until a forced lea
     )
 })
 
-test("native edit_summary requires an active housekeeping transaction", async (t) => {
+test("v2 edit_summary requires an active housekeeping transaction", async (t) => {
     const { h, contextMessages } = await seedV2EditCommittedBlock(t)
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
 
     await assert.rejects(
-        native.execute(
+        v2Harness.execute(
             "edit_summary",
             { blockId: 1, oldString: "Parser", newString: "Lexer" },
             { messageID: "msg_native_edit_no_entry", callID: "call_native_edit_no_entry" },
@@ -5523,11 +5523,11 @@ test("native edit_summary requires an active housekeeping transaction", async (t
     assert.deepEqual(persisted?.summaryVersions, [])
 })
 
-test("native edit_summary rejects a missing block without corrupting the staged buffer", async (t) => {
+test("v2 edit_summary rejects a missing block without corrupting the staged buffer", async (t) => {
     const { h, contextMessages } = await seedV2EditCommittedBlock(t)
-    const { native } = await enterV2EditTransaction(t, h, contextMessages)
+    const { v2Harness } = await enterV2EditTransaction(t, h, contextMessages)
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "append_summary",
         { blockId: 1, text: " Retained detail." },
         {
@@ -5537,7 +5537,7 @@ test("native edit_summary rejects a missing block without corrupting the staged 
     )
 
     await assert.rejects(
-        native.execute(
+        v2Harness.execute(
             "edit_summary",
             { blockId: 999, oldString: "Retained", newString: "Wrong" },
             {
@@ -5547,12 +5547,12 @@ test("native edit_summary rejects a missing block without corrupting the staged 
         ),
         /Block 999 not found/,
     )
-    const retained = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const retained = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(retained, /Original parser findings\. Retained detail\./)
     assert.doesNotMatch(retained, /Wrong/)
 
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "edit_summary",
         { blockId: 1, oldString: "Retained", newString: "Kept" },
         {
@@ -5560,15 +5560,15 @@ test("native edit_summary rejects a missing block without corrupting the staged 
             callID: "call_native_edit_missing_valid",
         },
     )
-    const after = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const after = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(after, /Original parser findings\. Kept detail\./)
 })
 
-test("native edit_summary rejects matching old and new strings without discarding the pending buffer", async (t) => {
+test("v2 edit_summary rejects matching old and new strings without discarding the pending buffer", async (t) => {
     const { h, contextMessages } = await seedV2EditCommittedBlock(t)
-    const { native } = await enterV2EditTransaction(t, h, contextMessages)
+    const { v2Harness } = await enterV2EditTransaction(t, h, contextMessages)
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "append_summary",
         { blockId: 1, text: " Retained detail." },
         {
@@ -5578,7 +5578,7 @@ test("native edit_summary rejects matching old and new strings without discardin
     )
 
     await assert.rejects(
-        native.execute(
+        v2Harness.execute(
             "edit_summary",
             { blockId: 1, oldString: "Retained", newString: "Retained", replaceAll: false },
             {
@@ -5588,11 +5588,11 @@ test("native edit_summary rejects matching old and new strings without discardin
         ),
         /differ/,
     )
-    const retained = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const retained = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(retained, /Original parser findings\. Retained detail\./)
 
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "edit_summary",
         { blockId: 1, oldString: "parser", newString: "Syntax", replaceAll: false },
         {
@@ -5600,15 +5600,15 @@ test("native edit_summary rejects matching old and new strings without discardin
             callID: "call_native_edit_identical_valid",
         },
     )
-    const after = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const after = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(after, /Original Syntax findings\. Retained detail\./)
 })
 
-test("native edit_summary rejects absent old strings in both replacement modes without discarding the pending buffer", async (t) => {
+test("v2 edit_summary rejects absent old strings in both replacement modes without discarding the pending buffer", async (t) => {
     const { h, contextMessages } = await seedV2EditCommittedBlock(t)
-    const { native } = await enterV2EditTransaction(t, h, contextMessages)
+    const { v2Harness } = await enterV2EditTransaction(t, h, contextMessages)
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "append_summary",
         { blockId: 1, text: " Retained detail." },
         {
@@ -5619,7 +5619,7 @@ test("native edit_summary rejects absent old strings in both replacement modes w
 
     for (const replaceAll of [false, true]) {
         await assert.rejects(
-            native.execute(
+            v2Harness.execute(
                 "edit_summary",
                 {
                     blockId: 1,
@@ -5634,13 +5634,13 @@ test("native edit_summary rejects absent old strings in both replacement modes w
             ),
             /Old string not found/,
         )
-        const retained = await native.execute("fetch_summary_versions", { blockId: 1 })
+        const retained = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
         assert.match(retained, /Original parser findings\. Retained detail\./)
         assert.doesNotMatch(retained, /Replacement/)
     }
 
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "edit_summary",
         { blockId: 1, oldString: "Retained", newString: "Kept", replaceAll: false },
         {
@@ -5648,15 +5648,15 @@ test("native edit_summary rejects absent old strings in both replacement modes w
             callID: "call_native_edit_absent_valid",
         },
     )
-    const after = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const after = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(after, /Original parser findings\. Kept detail\./)
 })
 
-test("native edit_summary preserves the legacy empty oldString prefix insertion", async (t) => {
+test("v2 edit_summary preserves the legacy empty oldString prefix insertion", async (t) => {
     const { h, contextMessages } = await seedV2EditCommittedBlock(t)
-    const { native } = await enterV2EditTransaction(t, h, contextMessages)
+    const { v2Harness } = await enterV2EditTransaction(t, h, contextMessages)
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "append_summary",
         { blockId: 1, text: " tail." },
         {
@@ -5665,7 +5665,7 @@ test("native edit_summary preserves the legacy empty oldString prefix insertion"
         },
     )
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "edit_summary",
         { blockId: 1, oldString: "", newString: "PRE" },
         {
@@ -5674,15 +5674,15 @@ test("native edit_summary preserves the legacy empty oldString prefix insertion"
         },
     )
 
-    const listing = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const listing = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(listing, /PREOriginal parser findings\. tail\./)
 })
 
-test("native edit_summary follows split and join for empty oldString when replaceAll is true", async (t) => {
+test("v2 edit_summary follows split and join for empty oldString when replaceAll is true", async (t) => {
     const { h, contextMessages } = await seedV2EditCommittedBlock(t)
-    const { native } = await enterV2EditTransaction(t, h, contextMessages)
+    const { v2Harness } = await enterV2EditTransaction(t, h, contextMessages)
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "append_summary",
         { blockId: 1, text: " tail." },
         {
@@ -5691,7 +5691,7 @@ test("native edit_summary follows split and join for empty oldString when replac
         },
     )
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "edit_summary",
         { blockId: 1, oldString: "", newString: "-", replaceAll: true },
         {
@@ -5700,24 +5700,24 @@ test("native edit_summary follows split and join for empty oldString when replac
         },
     )
 
-    const listing = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const listing = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(
         listing,
         /O-r-i-g-i-n-a-l- -p-a-r-s-e-r- -f-i-n-d-i-n-g-s-\.- -t-a-i-l-\./,
     )
 })
 
-test("native edit_summary keeps two sessions' staged buffers isolated in one setup", async (t) => {
+test("v2 edit_summary keeps two sessions' staged buffers isolated in one setup", async (t) => {
     const firstSessionID = `ses_native_edit_isolated_first_${randomUUID()}`
     const first = await createHousekeepingHarness(t, {
-        messages: nativeFixtureMessages(firstSessionID),
+        messages: v2FixtureMessages(firstSessionID),
     })
     const firstContext = await seedVersionedSummaryFixture(first, {
         original: "First original findings.",
     })
     const secondSessionID = `ses_native_edit_isolated_second_${randomUUID()}`
     const second = await createHousekeepingHarness(t, {
-        messages: nativeFixtureMessages(secondSessionID),
+        messages: v2FixtureMessages(secondSessionID),
     })
     const secondContext = await seedVersionedSummaryFixture(second, {
         original: "Second original findings.",
@@ -5745,22 +5745,22 @@ test("native edit_summary keeps two sessions' staged buffers isolated in one set
         "enter_housekeeping",
     )
 
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: first.root,
         sessionID: first.sessionID,
         contextMessages: firstContext,
     })
-    native.setContextFor(second.sessionID, secondContext)
-    native.setSessionInfoFor(first.sessionID, { id: first.sessionID })
-    native.setSessionInfoFor(second.sessionID, { id: second.sessionID })
+    v2Harness.setContextFor(second.sessionID, secondContext)
+    v2Harness.setSessionInfoFor(first.sessionID, { id: first.sessionID })
+    v2Harness.setSessionInfoFor(second.sessionID, { id: second.sessionID })
 
-    await native.execute("enter_housekeeping", {}, firstEntry)
-    await native.execute("enter_housekeeping", {}, {
+    await v2Harness.execute("enter_housekeeping", {}, firstEntry)
+    await v2Harness.execute("enter_housekeeping", {}, {
         ...secondEntry,
         sessionID: second.sessionID,
     })
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "edit_summary",
         { blockId: 1, oldString: "First", newString: "One", replaceAll: false },
         {
@@ -5769,7 +5769,7 @@ test("native edit_summary keeps two sessions' staged buffers isolated in one set
         },
     )
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "edit_summary",
         { blockId: 1, oldString: "Second", newString: "Two", replaceAll: false },
         {
@@ -5779,12 +5779,12 @@ test("native edit_summary keeps two sessions' staged buffers isolated in one set
         },
     )
 
-    const firstListing = await native.execute(
+    const firstListing = await v2Harness.execute(
         "fetch_summary_versions",
         { blockId: 1 },
         { sessionID: first.sessionID },
     )
-    const secondListing = await native.execute(
+    const secondListing = await v2Harness.execute(
         "fetch_summary_versions",
         { blockId: 1 },
         { sessionID: second.sessionID },
@@ -5795,9 +5795,9 @@ test("native edit_summary keeps two sessions' staged buffers isolated in one set
     assert.equal(secondListing.includes("One"), false)
 })
 
-test("native edit_summary asserts permission before any session read and reports its native source", async (t) => {
+test("v2 edit_summary asserts permission before any session read and reports its v2 source", async (t) => {
     const { h, contextMessages } = await seedV2EditCommittedBlock(t)
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
@@ -5805,20 +5805,20 @@ test("native edit_summary asserts permission before any session read and reports
     })
     const messageID = "msg_native_edit_permission"
     const callID = "call_native_edit_permission"
-    native.requiredTool("edit_summary")
+    v2Harness.requiredTool("edit_summary")
 
     let returned: unknown
     await assert.rejects(async () => {
-        returned = await native.execute(
+        returned = await v2Harness.execute(
             "edit_summary",
             { blockId: 1, oldString: "Parser", newString: "Lexer" },
             { messageID, callID },
         )
     }, /permission|denied/i)
     assert.equal(returned, undefined)
-    assert.equal(native.context.mock.callCount(), 0)
-    assert.equal(native.get.mock.callCount(), 0)
-    assert.deepEqual(native.assertPermission.mock.calls.at(-1)?.arguments[0], {
+    assert.equal(v2Harness.context.mock.callCount(), 0)
+    assert.equal(v2Harness.get.mock.callCount(), 0)
+    assert.deepEqual(v2Harness.assertPermission.mock.calls.at(-1)?.arguments[0], {
         sessionID: h.sessionID,
         agent: "assistant",
         action: "edit_summary",
@@ -5827,14 +5827,14 @@ test("native edit_summary asserts permission before any session read and reports
     })
 })
 
-test("native edit_summary propagates history and metadata read failures", async (t) => {
+test("v2 edit_summary propagates history and metadata read failures", async (t) => {
     const { h, contextMessages } = await seedV2EditCommittedBlock(t)
 
     const historyFailure = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
-        contextError: new Error("native history read failed"),
+        contextError: new Error("v2 history read failed"),
     })
     assert.ok(historyFailure.tool("edit_summary"))
     await assert.rejects(
@@ -5850,7 +5850,7 @@ test("native edit_summary propagates history and metadata read failures", async 
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
-        getError: new Error("native session metadata read failed"),
+        getError: new Error("v2 session metadata read failed"),
     })
     assert.ok(metadataFailure.tool("edit_summary"))
     await assert.rejects(
@@ -5863,7 +5863,7 @@ test("native edit_summary propagates history and metadata read failures", async 
     )
 })
 
-test("native edit_summary follows the subagent policy", async (t) => {
+test("v2 edit_summary follows the subagent policy", async (t) => {
     const { h, contextMessages } = await seedV2EditCommittedBlock(t)
     const sessionInfo = { id: h.sessionID, parentID: "msg_parent_session" }
 
@@ -5884,12 +5884,12 @@ test("native edit_summary follows the subagent policy", async (t) => {
         /subagent|sub-agent|parent/i,
     )
 
-    const { native } = await enterV2EditTransaction(t, h, contextMessages, {
+    const { v2Harness } = await enterV2EditTransaction(t, h, contextMessages, {
         sessionInfo,
         allowSubAgents: true,
     })
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "edit_summary",
         { blockId: 1, oldString: "Original", newString: "Allowed", replaceAll: false },
         {
@@ -5898,12 +5898,12 @@ test("native edit_summary follows the subagent policy", async (t) => {
         },
     )
     assert.match(
-        await native.execute("fetch_summary_versions", { blockId: 1 }),
+        await v2Harness.execute("fetch_summary_versions", { blockId: 1 }),
         /Allowed parser findings\./,
     )
 })
 
-test("native edit_summary is omitted by DCP deny and disabled setup", async (t) => {
+test("v2 edit_summary is omitted by DCP deny and disabled setup", async (t) => {
     const { h, contextMessages } = await seedV2EditCommittedBlock(t)
 
     const allowed = await createV2Harness(t, {
@@ -5936,7 +5936,7 @@ async function seedV2RewriteCommittedBlock(
     options: { original?: string; committedRewrites?: string[] } = {},
 ) {
     const sessionID = `ses_native_rewrite_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const contextMessages = await seedVersionedSummaryFixture(h, options)
     return { h, contextMessages }
 }
@@ -5959,20 +5959,20 @@ async function enterV2RewriteTransaction(
         entry.callID,
         "enter_housekeeping",
     )
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
         ...options,
     })
-    await native.execute("enter_housekeeping", {}, entry)
-    return { native, entry }
+    await v2Harness.execute("enter_housekeeping", {}, entry)
+    return { v2Harness, entry }
 }
 
-test("native rewrite_summary registers a native schema and runtime description", async (t) => {
+test("v2 rewrite_summary registers a v2 schema and runtime description", async (t) => {
     const { h, contextMessages } = await seedV2RewriteCommittedBlock(t)
-    const { native } = await enterV2RewriteTransaction(t, h, contextMessages)
-    const definition = native.requiredTool("rewrite_summary")
+    const { v2Harness } = await enterV2RewriteTransaction(t, h, contextMessages)
+    const definition = v2Harness.requiredTool("rewrite_summary")
     assert.equal(definition.input?.type, "object")
     assert.equal(definition.input?.additionalProperties, false)
     assert.equal(definition.input?.required?.length, 2)
@@ -5986,26 +5986,26 @@ test("native rewrite_summary registers a native schema and runtime description",
     assert.match(definition.description, /THE FORMAT OF REWRITE_SUMMARY/)
 })
 
-test("native rewrite_summary stages a trimmed rewrite and leaves committed versions unchanged", async (t) => {
+test("v2 rewrite_summary stages a trimmed rewrite and leaves committed versions unchanged", async (t) => {
     const { h, contextMessages } = await seedV2RewriteCommittedBlock(t)
-    const { native } = await enterV2RewriteTransaction(t, h, contextMessages)
+    const { v2Harness } = await enterV2RewriteTransaction(t, h, contextMessages)
     const rewrite = {
         messageID: "msg_native_rewrite_stage",
         callID: "call_native_rewrite_stage",
     }
     const input = { blockId: 1, summary: " \n  Trimmed parser rewrite.\t " }
-    const result = await recordV2ToolResult(native, "rewrite_summary", input, rewrite)
+    const result = await recordV2ToolResult(v2Harness, "rewrite_summary", input, rewrite)
     assert.equal(
         result,
         "Rewrote summary for block 1 (v2 now active). Previous versions can be toggled with /dcp toggle 1.",
     )
 
-    const listing = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const listing = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(listing, /Active version: v2 \(rewrite\)/)
     assert.match(listing, /2 version\(s\) available/)
     assert.doesNotMatch(listing, /Pending edit buffer/)
     assert.equal(
-        await native.execute("fetch_summary_versions", { blockId: 1, version: 2 }),
+        await v2Harness.execute("fetch_summary_versions", { blockId: 1, version: 2 }),
         "Block #1 — Parser\nv2 (rewrite):\n\nTrimmed parser rewrite.",
     )
 
@@ -6014,27 +6014,27 @@ test("native rewrite_summary stages a trimmed rewrite and leaves committed versi
     assert.deepEqual(persisted?.summaryVersions, [])
 })
 
-test("native rewrite_summary accumulates successive rewrites as draft versions", async (t) => {
+test("v2 rewrite_summary accumulates successive rewrites as draft versions", async (t) => {
     const { h, contextMessages } = await seedV2RewriteCommittedBlock(t)
-    const { native } = await enterV2RewriteTransaction(t, h, contextMessages)
+    const { v2Harness } = await enterV2RewriteTransaction(t, h, contextMessages)
     for (const [index, summary] of ["First draft rewrite.", "Second draft rewrite."].entries()) {
         const input = { blockId: 1, summary }
-        await recordV2ToolResult(native, "rewrite_summary", input, {
+        await recordV2ToolResult(v2Harness, "rewrite_summary", input, {
             messageID: `msg_native_rewrite_accumulate_${index}`,
             callID: `call_native_rewrite_accumulate_${index}`,
             created: 20 + index,
         })
     }
 
-    const listing = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const listing = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(listing, /Active version: v3 \(rewrite\)/)
     assert.match(listing, /3 version\(s\) available/)
     assert.equal(
-        await native.execute("fetch_summary_versions", { blockId: 1, version: 2 }),
+        await v2Harness.execute("fetch_summary_versions", { blockId: 1, version: 2 }),
         "Block #1 — Parser\nv2 (rewrite):\n\nFirst draft rewrite.",
     )
     assert.equal(
-        await native.execute("fetch_summary_versions", { blockId: 1, version: 3 }),
+        await v2Harness.execute("fetch_summary_versions", { blockId: 1, version: 3 }),
         "Block #1 — Parser\nv3 (rewrite):\n\nSecond draft rewrite.",
     )
 
@@ -6044,15 +6044,15 @@ test("native rewrite_summary accumulates successive rewrites as draft versions",
 })
 
 for (const pending of ["append", "edit"] as const) {
-    test(`native rewrite_summary materializes a pending ${pending} as its own version before the rewrite`, async (t) => {
+    test(`v2 rewrite_summary materializes a pending ${pending} as its own version before the rewrite`, async (t) => {
         const { h, contextMessages } = await seedV2RewriteCommittedBlock(t)
-        const { native } = await enterV2RewriteTransaction(t, h, contextMessages)
+        const { v2Harness } = await enterV2RewriteTransaction(t, h, contextMessages)
         const pendingInput =
             pending === "append"
                 ? { blockId: 1, text: " Added detail." }
                 : { blockId: 1, oldString: "parser", newString: "Lexer", replaceAll: false }
         await recordV2ToolResult(
-            native,
+            v2Harness,
             pending === "append" ? "append_summary" : "edit_summary",
             pendingInput,
             {
@@ -6064,12 +6064,12 @@ for (const pending of ["append", "edit"] as const) {
             pending === "append"
                 ? "Original parser findings. Added detail."
                 : "Original Lexer findings."
-        const before = await native.execute("fetch_summary_versions", { blockId: 1 })
+        const before = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
         assert.match(before, /Pending edit buffer/)
         assert.ok(before.includes(pendingText), before)
 
         await recordV2ToolResult(
-            native,
+            v2Harness,
             "rewrite_summary",
             { blockId: 1, summary: "Replacement rewrite." },
             {
@@ -6079,16 +6079,16 @@ for (const pending of ["append", "edit"] as const) {
             },
         )
 
-        const draft = await native.execute("fetch_summary_versions", { blockId: 1 })
+        const draft = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
         assert.match(draft, /Active version: v3 \(rewrite\)/)
         assert.match(draft, /3 version\(s\) available/)
         assert.doesNotMatch(draft, /Pending edit buffer/)
         assert.equal(
-            await native.execute("fetch_summary_versions", { blockId: 1, version: 2 }),
+            await v2Harness.execute("fetch_summary_versions", { blockId: 1, version: 2 }),
             `Block #1 — Parser\nv2 (rewrite):\n\n${pendingText}`,
         )
         assert.equal(
-            await native.execute("fetch_summary_versions", { blockId: 1, version: 3 }),
+            await v2Harness.execute("fetch_summary_versions", { blockId: 1, version: 3 }),
             "Block #1 — Parser\nv3 (rewrite):\n\nReplacement rewrite.",
         )
 
@@ -6100,9 +6100,9 @@ for (const pending of ["append", "edit"] as const) {
             messageID: `msg_native_rewrite_pending_leave_${pending}`,
             callID: `call_native_rewrite_pending_leave_${pending}`,
         }
-        const receipt = await native.execute("leave_housekeeping", { force: true }, leave)
+        const receipt = await v2Harness.execute("leave_housekeeping", { force: true }, leave)
         assert.match(receipt, /b1 v3/)
-        native.appendToolCall(
+        v2Harness.appendToolCall(
             leave.messageID,
             leave.callID,
             "leave_housekeeping",
@@ -6118,7 +6118,7 @@ for (const pending of ["append", "edit"] as const) {
         const fresh = await createV2Harness(t, {
             root: h.root,
             sessionID: h.sessionID,
-            contextMessages: native.getContext(),
+            contextMessages: v2Harness.getContext(),
         })
         const freshListing = await fresh.execute("fetch_summary_versions", { blockId: 1 })
         assert.match(freshListing, /Active version: v3 \(rewrite\)/)
@@ -6127,25 +6127,25 @@ for (const pending of ["append", "edit"] as const) {
     })
 }
 
-test("native rewrite_summary retries the same message and call once, including a fresh native setup", async (t) => {
+test("v2 rewrite_summary retries the same message and call once, including a fresh v2 setup", async (t) => {
     const { h, contextMessages } = await seedV2RewriteCommittedBlock(t)
-    const { native } = await enterV2RewriteTransaction(t, h, contextMessages)
+    const { v2Harness } = await enterV2RewriteTransaction(t, h, contextMessages)
     const rewrite = {
         messageID: "msg_native_rewrite_retry_call",
         callID: "call_native_rewrite_retry_call",
     }
     const input = { blockId: 1, summary: "Retry-safe rewrite." }
-    const firstResult = await recordV2ToolResult(native, "rewrite_summary", input, rewrite)
-    const before = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const firstResult = await recordV2ToolResult(v2Harness, "rewrite_summary", input, rewrite)
+    const before = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(before, /Retry-safe rewrite\./)
 
-    assert.equal(await native.execute("rewrite_summary", input, rewrite), firstResult)
-    assert.equal(await native.execute("fetch_summary_versions", { blockId: 1 }), before)
+    assert.equal(await v2Harness.execute("rewrite_summary", input, rewrite), firstResult)
+    assert.equal(await v2Harness.execute("fetch_summary_versions", { blockId: 1 }), before)
 
     const fresh = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
-        contextMessages: native.getContext(),
+        contextMessages: v2Harness.getContext(),
     })
     assert.equal(await fresh.execute("rewrite_summary", input, rewrite), firstResult)
     assert.equal(await fresh.execute("fetch_summary_versions", { blockId: 1 }), before)
@@ -6155,40 +6155,40 @@ test("native rewrite_summary retries the same message and call once, including a
     assert.deepEqual(after?.summaryVersions, [])
 })
 
-test("native rewrite_summary applies the same summary again from a distinct call", async (t) => {
+test("v2 rewrite_summary applies the same summary again from a distinct call", async (t) => {
     const { h, contextMessages } = await seedV2RewriteCommittedBlock(t)
-    const { native } = await enterV2RewriteTransaction(t, h, contextMessages)
+    const { v2Harness } = await enterV2RewriteTransaction(t, h, contextMessages)
     for (const [index, callID] of [
         "call_native_rewrite_repeat_first",
         "call_native_rewrite_repeat_second",
     ].entries()) {
         const messageID = `msg_native_rewrite_repeat_${index}`
         const input = { blockId: 1, summary: "Repeated rewrite." }
-        await recordV2ToolResult(native, "rewrite_summary", input, {
+        await recordV2ToolResult(v2Harness, "rewrite_summary", input, {
             messageID,
             callID,
             created: 20 + index,
         })
     }
 
-    const listing = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const listing = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(listing, /Active version: v3 \(rewrite\)/)
     assert.match(listing, /3 version\(s\) available/)
     assert.equal(
-        await native.execute("fetch_summary_versions", { blockId: 1, version: 2 }),
+        await v2Harness.execute("fetch_summary_versions", { blockId: 1, version: 2 }),
         "Block #1 — Parser\nv2 (rewrite):\n\nRepeated rewrite.",
     )
     assert.equal(
-        await native.execute("fetch_summary_versions", { blockId: 1, version: 3 }),
+        await v2Harness.execute("fetch_summary_versions", { blockId: 1, version: 3 }),
         "Block #1 — Parser\nv3 (rewrite):\n\nRepeated rewrite.",
     )
 })
 
-test("native forced leave publishes the active rewrite and a fresh setup sees no pending buffer", async (t) => {
+test("v2 forced leave publishes the active rewrite and a fresh setup sees no pending buffer", async (t) => {
     const { h, contextMessages } = await seedV2RewriteCommittedBlock(t)
-    const { native } = await enterV2RewriteTransaction(t, h, contextMessages)
+    const { v2Harness } = await enterV2RewriteTransaction(t, h, contextMessages)
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "rewrite_summary",
         { blockId: 1, summary: "Published rewrite." },
         {
@@ -6201,9 +6201,9 @@ test("native forced leave publishes the active rewrite and a fresh setup sees no
         messageID: "msg_native_rewrite_publish_leave",
         callID: "call_native_rewrite_publish_leave",
     }
-    const receipt = await native.execute("leave_housekeeping", { force: true }, leave)
+    const receipt = await v2Harness.execute("leave_housekeeping", { force: true }, leave)
     assert.match(receipt, /b1 v2/)
-    native.appendToolCall(
+    v2Harness.appendToolCall(
         leave.messageID,
         leave.callID,
         "leave_housekeeping",
@@ -6219,7 +6219,7 @@ test("native forced leave publishes the active rewrite and a fresh setup sees no
     const fresh = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
-        contextMessages: native.getContext(),
+        contextMessages: v2Harness.getContext(),
     })
     const listing = await fresh.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(listing, /Active version: v2 \(rewrite\)/)
@@ -6231,16 +6231,16 @@ test("native forced leave publishes the active rewrite and a fresh setup sees no
     )
 })
 
-test("native rewrite_summary requires an active housekeeping transaction", async (t) => {
+test("v2 rewrite_summary requires an active housekeeping transaction", async (t) => {
     const { h, contextMessages } = await seedV2RewriteCommittedBlock(t)
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
 
     await assert.rejects(
-        native.execute(
+        v2Harness.execute(
             "rewrite_summary",
             { blockId: 1, summary: "No entry." },
             { messageID: "msg_native_rewrite_no_entry", callID: "call_native_rewrite_no_entry" },
@@ -6252,11 +6252,11 @@ test("native rewrite_summary requires an active housekeeping transaction", async
     assert.deepEqual(persisted?.summaryVersions, [])
 })
 
-test("native rewrite_summary rejects a missing block without corrupting draft versions", async (t) => {
+test("v2 rewrite_summary rejects a missing block without corrupting draft versions", async (t) => {
     const { h, contextMessages } = await seedV2RewriteCommittedBlock(t)
-    const { native } = await enterV2RewriteTransaction(t, h, contextMessages)
+    const { v2Harness } = await enterV2RewriteTransaction(t, h, contextMessages)
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "rewrite_summary",
         { blockId: 1, summary: "Retained draft." },
         {
@@ -6266,7 +6266,7 @@ test("native rewrite_summary rejects a missing block without corrupting draft ve
     )
 
     await assert.rejects(
-        native.execute(
+        v2Harness.execute(
             "rewrite_summary",
             { blockId: 999, summary: "Wrong block." },
             {
@@ -6276,13 +6276,13 @@ test("native rewrite_summary rejects a missing block without corrupting draft ve
         ),
         /Block 999 not found/,
     )
-    const retained = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const retained = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(retained, /Active version: v2 \(rewrite\)/)
     assert.match(retained, /Retained draft\./)
     assert.doesNotMatch(retained, /Wrong block\./)
 
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "rewrite_summary",
         { blockId: 1, summary: "After missing block." },
         {
@@ -6290,17 +6290,17 @@ test("native rewrite_summary rejects a missing block without corrupting draft ve
             callID: "call_native_rewrite_missing_valid",
         },
     )
-    const after = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const after = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(after, /Active version: v3 \(rewrite\)/)
     assert.match(after, /Retained draft\./)
     assert.match(after, /After missing block\./)
 })
 
-test("native rewrite_summary rejects blank summaries without materializing the pending buffer", async (t) => {
+test("v2 rewrite_summary rejects blank summaries without materializing the pending buffer", async (t) => {
     const { h, contextMessages } = await seedV2RewriteCommittedBlock(t)
-    const { native } = await enterV2RewriteTransaction(t, h, contextMessages)
+    const { v2Harness } = await enterV2RewriteTransaction(t, h, contextMessages)
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "append_summary",
         { blockId: 1, text: " Retained detail." },
         {
@@ -6311,7 +6311,7 @@ test("native rewrite_summary rejects blank summaries without materializing the p
 
     for (const [index, summary] of ["", " \n\t "].entries()) {
         await assert.rejects(
-            native.execute(
+            v2Harness.execute(
                 "rewrite_summary",
                 { blockId: 1, summary },
                 {
@@ -6321,14 +6321,14 @@ test("native rewrite_summary rejects blank summaries without materializing the p
             ),
             /empty/i,
         )
-        const preserved = await native.execute("fetch_summary_versions", { blockId: 1 })
+        const preserved = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
         assert.match(preserved, /Pending edit buffer/)
         assert.match(preserved, /1 version\(s\) available/)
         assert.ok(preserved.includes("Original parser findings. Retained detail."), preserved)
     }
 
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "rewrite_summary",
         { blockId: 1, summary: "Valid rewrite." },
         {
@@ -6336,16 +6336,16 @@ test("native rewrite_summary rejects blank summaries without materializing the p
             callID: "call_native_rewrite_blank_valid",
         },
     )
-    const after = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const after = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(after, /Active version: v3 \(rewrite\)/)
     assert.match(after, /3 version\(s\) available/)
     assert.doesNotMatch(after, /Pending edit buffer/)
     assert.equal(
-        await native.execute("fetch_summary_versions", { blockId: 1, version: 2 }),
+        await v2Harness.execute("fetch_summary_versions", { blockId: 1, version: 2 }),
         "Block #1 — Parser\nv2 (rewrite):\n\nOriginal parser findings. Retained detail.",
     )
     assert.equal(
-        await native.execute("fetch_summary_versions", { blockId: 1, version: 3 }),
+        await v2Harness.execute("fetch_summary_versions", { blockId: 1, version: 3 }),
         "Block #1 — Parser\nv3 (rewrite):\n\nValid rewrite.",
     )
 
@@ -6354,17 +6354,17 @@ test("native rewrite_summary rejects blank summaries without materializing the p
     assert.deepEqual(persisted?.summaryVersions, [])
 })
 
-test("native rewrite_summary keeps two sessions' draft versions isolated in one setup", async (t) => {
+test("v2 rewrite_summary keeps two sessions' draft versions isolated in one setup", async (t) => {
     const firstSessionID = `ses_native_rewrite_isolated_first_${randomUUID()}`
     const first = await createHousekeepingHarness(t, {
-        messages: nativeFixtureMessages(firstSessionID),
+        messages: v2FixtureMessages(firstSessionID),
     })
     const firstContext = await seedVersionedSummaryFixture(first, {
         original: "First original findings.",
     })
     const secondSessionID = `ses_native_rewrite_isolated_second_${randomUUID()}`
     const second = await createHousekeepingHarness(t, {
-        messages: nativeFixtureMessages(secondSessionID),
+        messages: v2FixtureMessages(secondSessionID),
     })
     const secondContext = await seedVersionedSummaryFixture(second, {
         original: "Second original findings.",
@@ -6392,22 +6392,22 @@ test("native rewrite_summary keeps two sessions' draft versions isolated in one 
         "enter_housekeeping",
     )
 
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: first.root,
         sessionID: first.sessionID,
         contextMessages: firstContext,
     })
-    native.setContextFor(second.sessionID, secondContext)
-    native.setSessionInfoFor(first.sessionID, { id: first.sessionID })
-    native.setSessionInfoFor(second.sessionID, { id: second.sessionID })
+    v2Harness.setContextFor(second.sessionID, secondContext)
+    v2Harness.setSessionInfoFor(first.sessionID, { id: first.sessionID })
+    v2Harness.setSessionInfoFor(second.sessionID, { id: second.sessionID })
 
-    await native.execute("enter_housekeeping", {}, firstEntry)
-    await native.execute("enter_housekeeping", {}, {
+    await v2Harness.execute("enter_housekeeping", {}, firstEntry)
+    await v2Harness.execute("enter_housekeeping", {}, {
         ...secondEntry,
         sessionID: second.sessionID,
     })
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "rewrite_summary",
         { blockId: 1, summary: "First rewritten summary." },
         {
@@ -6416,7 +6416,7 @@ test("native rewrite_summary keeps two sessions' draft versions isolated in one 
         },
     )
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "rewrite_summary",
         { blockId: 1, summary: "Second rewritten summary." },
         {
@@ -6426,12 +6426,12 @@ test("native rewrite_summary keeps two sessions' draft versions isolated in one 
         },
     )
 
-    const firstListing = await native.execute(
+    const firstListing = await v2Harness.execute(
         "fetch_summary_versions",
         { blockId: 1 },
         { sessionID: first.sessionID },
     )
-    const secondListing = await native.execute(
+    const secondListing = await v2Harness.execute(
         "fetch_summary_versions",
         { blockId: 1 },
         { sessionID: second.sessionID },
@@ -6449,9 +6449,9 @@ test("native rewrite_summary keeps two sessions' draft versions isolated in one 
     assert.deepEqual(secondPersisted?.summaryVersions, [])
 })
 
-test("native rewrite_summary asserts permission before any session read and reports its native source", async (t) => {
+test("v2 rewrite_summary asserts permission before any session read and reports its v2 source", async (t) => {
     const { h, contextMessages } = await seedV2RewriteCommittedBlock(t)
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
@@ -6459,20 +6459,20 @@ test("native rewrite_summary asserts permission before any session read and repo
     })
     const messageID = "msg_native_rewrite_permission"
     const callID = "call_native_rewrite_permission"
-    native.requiredTool("rewrite_summary")
+    v2Harness.requiredTool("rewrite_summary")
 
     let returned: unknown
     await assert.rejects(async () => {
-        returned = await native.execute(
+        returned = await v2Harness.execute(
             "rewrite_summary",
             { blockId: 1, summary: "Denied rewrite." },
             { messageID, callID },
         )
     }, /permission|denied/i)
     assert.equal(returned, undefined)
-    assert.equal(native.context.mock.callCount(), 0)
-    assert.equal(native.get.mock.callCount(), 0)
-    assert.deepEqual(native.assertPermission.mock.calls.at(-1)?.arguments[0], {
+    assert.equal(v2Harness.context.mock.callCount(), 0)
+    assert.equal(v2Harness.get.mock.callCount(), 0)
+    assert.deepEqual(v2Harness.assertPermission.mock.calls.at(-1)?.arguments[0], {
         sessionID: h.sessionID,
         agent: "assistant",
         action: "rewrite_summary",
@@ -6481,14 +6481,14 @@ test("native rewrite_summary asserts permission before any session read and repo
     })
 })
 
-test("native rewrite_summary propagates history and metadata read failures", async (t) => {
+test("v2 rewrite_summary propagates history and metadata read failures", async (t) => {
     const { h, contextMessages } = await seedV2RewriteCommittedBlock(t)
 
     const historyFailure = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
-        contextError: new Error("native history read failed"),
+        contextError: new Error("v2 history read failed"),
     })
     assert.ok(historyFailure.tool("rewrite_summary"))
     await assert.rejects(
@@ -6500,7 +6500,7 @@ test("native rewrite_summary propagates history and metadata read failures", asy
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
-        getError: new Error("native session metadata read failed"),
+        getError: new Error("v2 session metadata read failed"),
     })
     assert.ok(metadataFailure.tool("rewrite_summary"))
     await assert.rejects(
@@ -6509,7 +6509,7 @@ test("native rewrite_summary propagates history and metadata read failures", asy
     )
 })
 
-test("native rewrite_summary follows the subagent policy", async (t) => {
+test("v2 rewrite_summary follows the subagent policy", async (t) => {
     const { h, contextMessages } = await seedV2RewriteCommittedBlock(t)
     const sessionInfo = { id: h.sessionID, parentID: "msg_parent_session" }
 
@@ -6526,12 +6526,12 @@ test("native rewrite_summary follows the subagent policy", async (t) => {
         /subagent|sub-agent|parent/i,
     )
 
-    const { native } = await enterV2RewriteTransaction(t, h, contextMessages, {
+    const { v2Harness } = await enterV2RewriteTransaction(t, h, contextMessages, {
         sessionInfo,
         allowSubAgents: true,
     })
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "rewrite_summary",
         { blockId: 1, summary: "Allowed rewrite." },
         {
@@ -6540,12 +6540,12 @@ test("native rewrite_summary follows the subagent policy", async (t) => {
         },
     )
     assert.match(
-        await native.execute("fetch_summary_versions", { blockId: 1 }),
+        await v2Harness.execute("fetch_summary_versions", { blockId: 1 }),
         /Allowed rewrite\./,
     )
 })
 
-test("native rewrite_summary is omitted by DCP deny and disabled setup", async (t) => {
+test("v2 rewrite_summary is omitted by DCP deny and disabled setup", async (t) => {
     const { h, contextMessages } = await seedV2RewriteCommittedBlock(t)
 
     const allowed = await createV2Harness(t, {
@@ -6573,19 +6573,19 @@ test("native rewrite_summary is omitted by DCP deny and disabled setup", async (
     assert.deepEqual(disabled.definitions, [])
 })
 
-test("native rewrite_summary uses the configured runtime description", async (t) => {
+test("v2 rewrite_summary uses the configured runtime description", async (t) => {
     const { h, contextMessages } = await seedV2RewriteCommittedBlock(t)
     const overrideDir = join(h.root, ".opencode", "dcp-prompts", "overrides")
     await mkdir(overrideDir, { recursive: true })
     await writeFile(join(overrideDir, "rewrite-summary.md"), "Configured rewrite instructions.\n")
 
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
         customPrompts: true,
     })
-    const definition = native.requiredTool("rewrite_summary")
+    const definition = v2Harness.requiredTool("rewrite_summary")
     assert.match(definition.description, /Configured rewrite instructions\./)
     assert.match(definition.description, /THE FORMAT OF REWRITE_SUMMARY/)
     assert.doesNotMatch(
@@ -6603,7 +6603,7 @@ async function seedV2ToggleCommittedBlock(
     } = {},
 ) {
     const sessionID = `ses_native_toggle_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const contextMessages = await seedVersionedSummaryFixture(h, {
         original: options.original,
         committedRewrites: options.committedRewrites,
@@ -6634,26 +6634,26 @@ async function enterV2ToggleTransaction(
         entry.callID,
         "enter_housekeeping",
     )
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
         ...options,
     })
-    await native.execute("enter_housekeeping", {}, entry)
-    return { native, entry }
+    await v2Harness.execute("enter_housekeeping", {}, entry)
+    return { v2Harness, entry }
 }
 
-test("native toggle_summary_version registers the shared native schema and exact description", async (t) => {
+test("v2 toggle_summary_version registers the shared v2 schema and exact description", async (t) => {
     const { h, contextMessages } = await seedV2ToggleCommittedBlock(t, {
         autotoggle: "on",
     })
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
-    const definition = native.requiredTool("toggle_summary_version")
+    const definition = v2Harness.requiredTool("toggle_summary_version")
     assert.equal(definition.input?.type, "object")
     assert.equal(definition.input?.additionalProperties, false)
     assert.deepEqual([...(definition.input?.required ?? [])].sort(), ["blockId", "version"])
@@ -6687,7 +6687,7 @@ test("native toggle_summary_version registers the shared native schema and exact
 
 for (const version of [0, 1, 2, 3]) {
     const label = version === 0 ? "disabled" : `v${version}`
-    test(`native toggle_summary_version selects ${label} in the draft and a forced leave persists it`, async (t) => {
+    test(`v2 toggle_summary_version selects ${label} in the draft and a forced leave persists it`, async (t) => {
         const { h, contextMessages } = await seedV2ToggleCommittedBlock(t, {
             original: "Original parser findings.",
             committedRewrites: ["First parser rewrite.", "Latest parser rewrite."],
@@ -6695,11 +6695,11 @@ for (const version of [0, 1, 2, 3]) {
         })
         const before = await persistedBlock(h.sessionID)
         assert.equal(before?.activeVersionIndex, 3)
-        const { native } = await enterV2ToggleTransaction(t, h, contextMessages)
+        const { v2Harness } = await enterV2ToggleTransaction(t, h, contextMessages)
 
         const input = { blockId: 1, version }
         const result = await recordV2ToolResult(
-            native,
+            v2Harness,
             "toggle_summary_version",
             input,
             {
@@ -6709,7 +6709,7 @@ for (const version of [0, 1, 2, 3]) {
         )
         assert.equal(result, `Block #1 summary set to ${label}.`)
 
-        const draft = await native.execute("fetch_summary_versions", { blockId: 1 })
+        const draft = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
         assert.match(draft, new RegExp(`Active version: ${label}\\b`))
         assert.match(draft, /3 version\(s\) available/)
         const unchanged = await persistedBlock(h.sessionID)
@@ -6723,9 +6723,9 @@ for (const version of [0, 1, 2, 3]) {
             messageID: `msg_native_toggle_leave_${version}`,
             callID: `call_native_toggle_leave_${version}`,
         }
-        const receipt = await native.execute("leave_housekeeping", { force: true }, leave)
+        const receipt = await v2Harness.execute("leave_housekeeping", { force: true }, leave)
         assert.match(receipt, /Housekeeping complete/)
-        native.appendToolCall(
+        v2Harness.appendToolCall(
             leave.messageID,
             leave.callID,
             "leave_housekeeping",
@@ -6743,7 +6743,7 @@ for (const version of [0, 1, 2, 3]) {
         const fresh = await createV2Harness(t, {
             root: h.root,
             sessionID: h.sessionID,
-            contextMessages: native.getContext(),
+            contextMessages: v2Harness.getContext(),
         })
         const listing = await fresh.execute("fetch_summary_versions", { blockId: 1 })
         assert.match(listing, new RegExp(`Active version: ${label}\\b`))
@@ -6752,28 +6752,28 @@ for (const version of [0, 1, 2, 3]) {
 }
 
 for (const mode of ["default", "explicit"] as const) {
-    test(`native toggle_summary_version rejects ${mode === "default" ? "default-disabled" : "explicitly disabled"} autotoggle and preserves the pending draft`, async (t) => {
+    test(`v2 toggle_summary_version rejects ${mode === "default" ? "default-disabled" : "explicitly disabled"} autotoggle and preserves the pending draft`, async (t) => {
         const { h, contextMessages } = await seedV2ToggleCommittedBlock(t, {
             original: "Original parser findings.",
             autotoggle: mode === "explicit" ? "off" : undefined,
         })
-        const { native } = await enterV2ToggleTransaction(t, h, contextMessages)
+        const { v2Harness } = await enterV2ToggleTransaction(t, h, contextMessages)
         const append = {
             messageID: `msg_native_toggle_autotoggle_${mode}`,
             callID: `call_native_toggle_autotoggle_${mode}`,
         }
         await recordV2ToolResult(
-            native,
+            v2Harness,
             "append_summary",
             { blockId: 1, text: " Retained pending detail." },
             append,
         )
-        const before = await native.execute("fetch_summary_versions", { blockId: 1 })
+        const before = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
         assert.match(before, /Pending edit buffer/)
         assert.match(before, /Active version: v1\b/)
 
         await assert.rejects(
-            native.execute(
+            v2Harness.execute(
                 "toggle_summary_version",
                 { blockId: 1, version: 0 },
                 {
@@ -6784,16 +6784,16 @@ for (const mode of ["default", "explicit"] as const) {
             /autotoggle/i,
         )
 
-        const preserved = await native.execute("fetch_summary_versions", { blockId: 1 })
+        const preserved = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
         assert.equal(preserved, before)
 
         const leave = {
             messageID: `msg_native_toggle_autotoggle_leave_${mode}`,
             callID: `call_native_toggle_autotoggle_leave_${mode}`,
         }
-        const receipt = await native.execute("leave_housekeeping", { force: true }, leave)
+        const receipt = await v2Harness.execute("leave_housekeeping", { force: true }, leave)
         assert.match(receipt, /Housekeeping complete/)
-        native.appendToolCall(
+        v2Harness.appendToolCall(
             leave.messageID,
             leave.callID,
             "leave_housekeeping",
@@ -6809,21 +6809,21 @@ for (const mode of ["default", "explicit"] as const) {
     })
 }
 
-test("native toggle_summary_version requires an active housekeeping transaction even when autotoggle is enabled", async (t) => {
+test("v2 toggle_summary_version requires an active housekeeping transaction even when autotoggle is enabled", async (t) => {
     const { h, contextMessages } = await seedV2ToggleCommittedBlock(t, {
         original: "Original parser findings.",
         autotoggle: "on",
     })
     const before = await persistedBlock(h.sessionID)
     assert.equal(before?.activeVersionIndex, 1)
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
 
     await assert.rejects(
-        native.execute(
+        v2Harness.execute(
             "toggle_summary_version",
             { blockId: 1, version: 0 },
             {
@@ -6837,20 +6837,20 @@ test("native toggle_summary_version requires an active housekeeping transaction 
     const after = await persistedBlock(h.sessionID)
     assert.equal(after?.activeVersionIndex, 1)
     assert.match(
-        await native.execute("fetch_summary_versions", { blockId: 1 }),
+        await v2Harness.execute("fetch_summary_versions", { blockId: 1 }),
         /Active version: v1\b/,
     )
 })
 
-test("native toggle_summary_version selects the original on a block with no rewrites", async (t) => {
+test("v2 toggle_summary_version selects the original on a block with no rewrites", async (t) => {
     const { h, contextMessages } = await seedV2ToggleCommittedBlock(t, {
         original: "Original parser findings.",
         autotoggle: "on",
     })
-    const { native } = await enterV2ToggleTransaction(t, h, contextMessages)
+    const { v2Harness } = await enterV2ToggleTransaction(t, h, contextMessages)
 
     const result = await recordV2ToolResult(
-        native,
+        v2Harness,
         "toggle_summary_version",
         { blockId: 1, version: 1 },
         {
@@ -6859,7 +6859,7 @@ test("native toggle_summary_version selects the original on a block with no rewr
         },
     )
     assert.equal(result, "Block #1 summary set to v1.")
-    const listing = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const listing = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(listing, /Active version: v1 \(original\)/)
     assert.match(listing, /1 version\(s\) available/)
 
@@ -6867,8 +6867,8 @@ test("native toggle_summary_version selects the original on a block with no rewr
         messageID: "msg_native_toggle_original_only_leave",
         callID: "call_native_toggle_original_only_leave",
     }
-    const receipt = await native.execute("leave_housekeeping", { force: true }, leave)
-    native.appendToolCall(
+    const receipt = await v2Harness.execute("leave_housekeeping", { force: true }, leave)
+    v2Harness.appendToolCall(
         leave.messageID,
         leave.callID,
         "leave_housekeeping",
@@ -6883,7 +6883,7 @@ test("native toggle_summary_version selects the original on a block with no rewr
     const fresh = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
-        contextMessages: native.getContext(),
+        contextMessages: v2Harness.getContext(),
     })
     assert.match(
         await fresh.execute("fetch_summary_versions", { blockId: 1 }),
@@ -6892,18 +6892,18 @@ test("native toggle_summary_version selects the original on a block with no rewr
 })
 
 for (const pending of ["append", "edit"] as const) {
-    test(`native toggle_summary_version materializes a pending ${pending} before selecting its rewrite version`, async (t) => {
+    test(`v2 toggle_summary_version materializes a pending ${pending} before selecting its rewrite version`, async (t) => {
         const { h, contextMessages } = await seedV2ToggleCommittedBlock(t, {
             original: "Original parser findings.",
             autotoggle: "on",
         })
-        const { native } = await enterV2ToggleTransaction(t, h, contextMessages)
+        const { v2Harness } = await enterV2ToggleTransaction(t, h, contextMessages)
         const pendingInput =
             pending === "append"
                 ? { blockId: 1, text: " Added detail." }
                 : { blockId: 1, oldString: "parser", newString: "Lexer", replaceAll: false }
         await recordV2ToolResult(
-            native,
+            v2Harness,
             pending === "append" ? "append_summary" : "edit_summary",
             pendingInput,
             {
@@ -6915,13 +6915,13 @@ for (const pending of ["append", "edit"] as const) {
             pending === "append"
                 ? "Original parser findings. Added detail."
                 : "Original Lexer findings."
-        const before = await native.execute("fetch_summary_versions", { blockId: 1 })
+        const before = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
         assert.match(before, /Pending edit buffer/)
         assert.match(before, /Active version: v1\b/)
         assert.ok(before.includes(pendingText), before)
 
         const result = await recordV2ToolResult(
-            native,
+            v2Harness,
             "toggle_summary_version",
             { blockId: 1, version: 2 },
             {
@@ -6932,12 +6932,12 @@ for (const pending of ["append", "edit"] as const) {
         )
         assert.equal(result, "Block #1 summary set to v2.")
 
-        const draft = await native.execute("fetch_summary_versions", { blockId: 1 })
+        const draft = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
         assert.match(draft, /Active version: v2 \(rewrite\)/)
         assert.match(draft, /2 version\(s\) available/)
         assert.doesNotMatch(draft, /Pending edit buffer/)
         assert.equal(
-            await native.execute("fetch_summary_versions", { blockId: 1, version: 2 }),
+            await v2Harness.execute("fetch_summary_versions", { blockId: 1, version: 2 }),
             `Block #1 — Parser\nv2 (rewrite):\n\n${pendingText}`,
         )
 
@@ -6949,9 +6949,9 @@ for (const pending of ["append", "edit"] as const) {
             messageID: `msg_native_toggle_pending_leave_${pending}`,
             callID: `call_native_toggle_pending_leave_${pending}`,
         }
-        const receipt = await native.execute("leave_housekeeping", { force: true }, leave)
+        const receipt = await v2Harness.execute("leave_housekeeping", { force: true }, leave)
         assert.match(receipt, /b1 v2/)
-        native.appendToolCall(
+        v2Harness.appendToolCall(
             leave.messageID,
             leave.callID,
             "leave_housekeeping",
@@ -6967,7 +6967,7 @@ for (const pending of ["append", "edit"] as const) {
         const fresh = await createV2Harness(t, {
             root: h.root,
             sessionID: h.sessionID,
-            contextMessages: native.getContext(),
+            contextMessages: v2Harness.getContext(),
         })
         const freshListing = await fresh.execute("fetch_summary_versions", { blockId: 1 })
         assert.match(freshListing, /Active version: v2 \(rewrite\)/)
@@ -6976,14 +6976,14 @@ for (const pending of ["append", "edit"] as const) {
     })
 }
 
-test("native toggle_summary_version rejects invalid or missing versions without losing the pending buffer and recovers", async (t) => {
+test("v2 toggle_summary_version rejects invalid or missing versions without losing the pending buffer and recovers", async (t) => {
     const { h, contextMessages } = await seedV2ToggleCommittedBlock(t, {
         original: "Original parser findings.",
         autotoggle: "on",
     })
-    const { native } = await enterV2ToggleTransaction(t, h, contextMessages)
+    const { v2Harness } = await enterV2ToggleTransaction(t, h, contextMessages)
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "append_summary",
         { blockId: 1, text: " Retained pending detail." },
         {
@@ -6991,14 +6991,14 @@ test("native toggle_summary_version rejects invalid or missing versions without 
             callID: "call_native_toggle_invalid_pending",
         },
     )
-    const before = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const before = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(before, /Pending edit buffer/)
     assert.match(before, /Active version: v1\b/)
     assert.match(before, /Original parser findings\. Retained pending detail\./)
 
     for (const version of [-1, 1.5, 99]) {
         await assert.rejects(
-            native.execute(
+            v2Harness.execute(
                 "toggle_summary_version",
                 { blockId: 1, version },
                 {
@@ -7008,11 +7008,11 @@ test("native toggle_summary_version rejects invalid or missing versions without 
             ),
             /version/i,
         )
-        assert.equal(await native.execute("fetch_summary_versions", { blockId: 1 }), before)
+        assert.equal(await v2Harness.execute("fetch_summary_versions", { blockId: 1 }), before)
     }
 
     await assert.rejects(
-        native.execute(
+        v2Harness.execute(
             "toggle_summary_version",
             { blockId: 999, version: 1 },
             {
@@ -7022,14 +7022,14 @@ test("native toggle_summary_version rejects invalid or missing versions without 
         ),
         /Block 999 not found/,
     )
-    assert.equal(await native.execute("fetch_summary_versions", { blockId: 1 }), before)
+    assert.equal(await v2Harness.execute("fetch_summary_versions", { blockId: 1 }), before)
 
     const retained = await persistedBlock(h.sessionID)
     assert.equal(retained?.activeVersionIndex, 1)
     assert.deepEqual(retained?.summaryVersions, [])
 
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "toggle_summary_version",
         { blockId: 1, version: 2 },
         {
@@ -7037,7 +7037,7 @@ test("native toggle_summary_version rejects invalid or missing versions without 
             callID: "call_native_toggle_invalid_recovered",
         },
     )
-    const recovered = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const recovered = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(recovered, /Active version: v2 \(rewrite\)/)
     assert.match(recovered, /2 version\(s\) available/)
     assert.doesNotMatch(recovered, /Pending edit buffer/)
@@ -7046,8 +7046,8 @@ test("native toggle_summary_version rejects invalid or missing versions without 
         messageID: "msg_native_toggle_invalid_leave",
         callID: "call_native_toggle_invalid_leave",
     }
-    const receipt = await native.execute("leave_housekeeping", { force: true }, leave)
-    native.appendToolCall(
+    const receipt = await v2Harness.execute("leave_housekeeping", { force: true }, leave)
+    v2Harness.appendToolCall(
         leave.messageID,
         leave.callID,
         "leave_housekeeping",
@@ -7061,35 +7061,35 @@ test("native toggle_summary_version rejects invalid or missing versions without 
     ])
 })
 
-test("native toggle_summary_version retries the same message and call without reapplying a different selection, including fresh setup", async (t) => {
+test("v2 toggle_summary_version retries the same message and call without reapplying a different selection, including fresh setup", async (t) => {
     const { h, contextMessages } = await seedV2ToggleCommittedBlock(t, {
         original: "Original parser findings.",
         committedRewrites: ["First parser rewrite.", "Latest parser rewrite."],
         autotoggle: "on",
     })
-    const { native } = await enterV2ToggleTransaction(t, h, contextMessages)
+    const { v2Harness } = await enterV2ToggleTransaction(t, h, contextMessages)
     const retry = {
         messageID: "msg_native_toggle_retry",
         callID: "call_native_toggle_retry",
     }
     const firstResult = await recordV2ToolResult(
-        native,
+        v2Harness,
         "toggle_summary_version",
         { blockId: 1, version: 2 },
         retry,
     )
     assert.equal(firstResult, "Block #1 summary set to v2.")
-    const afterFirst = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const afterFirst = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(afterFirst, /Active version: v2 \(rewrite\)/)
 
     assert.equal(
-        await native.execute("toggle_summary_version", { blockId: 1, version: 1 }, retry),
+        await v2Harness.execute("toggle_summary_version", { blockId: 1, version: 1 }, retry),
         firstResult,
     )
-    assert.equal(await native.execute("fetch_summary_versions", { blockId: 1 }), afterFirst)
+    assert.equal(await v2Harness.execute("fetch_summary_versions", { blockId: 1 }), afterFirst)
 
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "toggle_summary_version",
         { blockId: 1, version: 1 },
         {
@@ -7098,19 +7098,19 @@ test("native toggle_summary_version retries the same message and call without re
             created: 30,
         },
     )
-    const afterDistinct = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const afterDistinct = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(afterDistinct, /Active version: v1 \(original\)/)
 
     assert.equal(
-        await native.execute("toggle_summary_version", { blockId: 1, version: 3 }, retry),
+        await v2Harness.execute("toggle_summary_version", { blockId: 1, version: 3 }, retry),
         firstResult,
     )
-    assert.equal(await native.execute("fetch_summary_versions", { blockId: 1 }), afterDistinct)
+    assert.equal(await v2Harness.execute("fetch_summary_versions", { blockId: 1 }), afterDistinct)
 
     const fresh = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
-        contextMessages: native.getContext(),
+        contextMessages: v2Harness.getContext(),
     })
     assert.equal(
         await fresh.execute("toggle_summary_version", { blockId: 1, version: 0 }, retry),
@@ -7133,10 +7133,10 @@ test("native toggle_summary_version retries the same message and call without re
     assert.equal((await persistedBlock(h.sessionID))?.activeVersionIndex, 1)
 })
 
-test("native toggle_summary_version isolates autotoggle and selection across sessions in one setup", async (t) => {
+test("v2 toggle_summary_version isolates autotoggle and selection across sessions in one setup", async (t) => {
     const firstSessionID = `ses_native_toggle_isolated_first_${randomUUID()}`
     const first = await createHousekeepingHarness(t, {
-        messages: nativeFixtureMessages(firstSessionID),
+        messages: v2FixtureMessages(firstSessionID),
     })
     const firstContext = await seedVersionedSummaryFixture(first, {
         original: "First original findings.",
@@ -7145,7 +7145,7 @@ test("native toggle_summary_version isolates autotoggle and selection across ses
     await first.command("autotoggle on")
     const secondSessionID = `ses_native_toggle_isolated_second_${randomUUID()}`
     const second = await createHousekeepingHarness(t, {
-        messages: nativeFixtureMessages(secondSessionID),
+        messages: v2FixtureMessages(secondSessionID),
     })
     const secondContext = await seedVersionedSummaryFixture(second, {
         original: "Second original findings.",
@@ -7174,22 +7174,22 @@ test("native toggle_summary_version isolates autotoggle and selection across ses
         "enter_housekeeping",
     )
 
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: first.root,
         sessionID: first.sessionID,
         contextMessages: firstContext,
     })
-    native.setContextFor(second.sessionID, secondContext)
-    native.setSessionInfoFor(first.sessionID, { id: first.sessionID })
-    native.setSessionInfoFor(second.sessionID, { id: second.sessionID })
+    v2Harness.setContextFor(second.sessionID, secondContext)
+    v2Harness.setSessionInfoFor(first.sessionID, { id: first.sessionID })
+    v2Harness.setSessionInfoFor(second.sessionID, { id: second.sessionID })
 
-    await native.execute("enter_housekeeping", {}, firstEntry)
-    await native.execute("enter_housekeeping", {}, {
+    await v2Harness.execute("enter_housekeeping", {}, firstEntry)
+    await v2Harness.execute("enter_housekeeping", {}, {
         ...secondEntry,
         sessionID: second.sessionID,
     })
     const firstResult = await recordV2ToolResult(
-        native,
+        v2Harness,
         "toggle_summary_version",
         { blockId: 1, version: 1 },
         {
@@ -7201,7 +7201,7 @@ test("native toggle_summary_version isolates autotoggle and selection across ses
     assert.equal(firstResult, "Block #1 summary set to v1.")
 
     await assert.rejects(
-        native.execute(
+        v2Harness.execute(
             "toggle_summary_version",
             { blockId: 1, version: 1 },
             {
@@ -7213,12 +7213,12 @@ test("native toggle_summary_version isolates autotoggle and selection across ses
         /autotoggle/i,
     )
 
-    const firstListing = await native.execute(
+    const firstListing = await v2Harness.execute(
         "fetch_summary_versions",
         { blockId: 1 },
         { sessionID: first.sessionID },
     )
-    const secondListing = await native.execute(
+    const secondListing = await v2Harness.execute(
         "fetch_summary_versions",
         { blockId: 1 },
         { sessionID: second.sessionID },
@@ -7234,12 +7234,12 @@ test("native toggle_summary_version isolates autotoggle and selection across ses
         messageID: "msg_native_toggle_isolated_first_leave",
         callID: "call_native_toggle_isolated_first_leave",
     }
-    const receipt = await native.execute(
+    const receipt = await v2Harness.execute(
         "leave_housekeeping",
         { force: true },
         { ...firstLeave, sessionID: first.sessionID },
     )
-    native.appendToolCall(
+    v2Harness.appendToolCall(
         firstLeave.messageID,
         firstLeave.callID,
         "leave_housekeeping",
@@ -7251,12 +7251,12 @@ test("native toggle_summary_version isolates autotoggle and selection across ses
     assert.equal((await persistedBlock(second.sessionID))?.activeVersionIndex, 3)
 })
 
-test("native toggle_summary_version asserts permission before any session read and reports its native source", async (t) => {
+test("v2 toggle_summary_version asserts permission before any session read and reports its v2 source", async (t) => {
     const { h, contextMessages } = await seedV2ToggleCommittedBlock(t, {
         original: "Original parser findings.",
         autotoggle: "on",
     })
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
@@ -7264,20 +7264,20 @@ test("native toggle_summary_version asserts permission before any session read a
     })
     const messageID = "msg_native_toggle_permission"
     const callID = "call_native_toggle_permission"
-    native.requiredTool("toggle_summary_version")
+    v2Harness.requiredTool("toggle_summary_version")
 
     let returned: unknown
     await assert.rejects(async () => {
-        returned = await native.execute(
+        returned = await v2Harness.execute(
             "toggle_summary_version",
             { blockId: 1, version: 0 },
             { messageID, callID },
         )
     }, /permission|denied/i)
     assert.equal(returned, undefined)
-    assert.equal(native.context.mock.callCount(), 0)
-    assert.equal(native.get.mock.callCount(), 0)
-    assert.deepEqual(native.assertPermission.mock.calls.at(-1)?.arguments[0], {
+    assert.equal(v2Harness.context.mock.callCount(), 0)
+    assert.equal(v2Harness.get.mock.callCount(), 0)
+    assert.deepEqual(v2Harness.assertPermission.mock.calls.at(-1)?.arguments[0], {
         sessionID: h.sessionID,
         agent: "assistant",
         action: "toggle_summary_version",
@@ -7286,7 +7286,7 @@ test("native toggle_summary_version asserts permission before any session read a
     })
 })
 
-test("native toggle_summary_version propagates history and metadata read failures", async (t) => {
+test("v2 toggle_summary_version propagates history and metadata read failures", async (t) => {
     const { h, contextMessages } = await seedV2ToggleCommittedBlock(t, {
         original: "Original parser findings.",
         autotoggle: "on",
@@ -7296,7 +7296,7 @@ test("native toggle_summary_version propagates history and metadata read failure
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
-        contextError: new Error("native history read failed"),
+        contextError: new Error("v2 history read failed"),
     })
     assert.ok(historyFailure.tool("toggle_summary_version"))
     await assert.rejects(
@@ -7308,7 +7308,7 @@ test("native toggle_summary_version propagates history and metadata read failure
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
-        getError: new Error("native session metadata read failed"),
+        getError: new Error("v2 session metadata read failed"),
     })
     assert.ok(metadataFailure.tool("toggle_summary_version"))
     await assert.rejects(
@@ -7317,7 +7317,7 @@ test("native toggle_summary_version propagates history and metadata read failure
     )
 })
 
-test("native toggle_summary_version follows the subagent policy", async (t) => {
+test("v2 toggle_summary_version follows the subagent policy", async (t) => {
     const { h, contextMessages } = await seedV2ToggleCommittedBlock(t, {
         original: "Original parser findings.",
         committedRewrites: ["Allowed rewrite."],
@@ -7345,12 +7345,12 @@ test("native toggle_summary_version follows the subagent policy", async (t) => {
         /subagent|sub-agent|parent/i,
     )
 
-    const { native } = await enterV2ToggleTransaction(t, h, contextMessages, {
+    const { v2Harness } = await enterV2ToggleTransaction(t, h, contextMessages, {
         sessionInfo,
         allowSubAgents: true,
     })
     const result = await recordV2ToolResult(
-        native,
+        v2Harness,
         "toggle_summary_version",
         { blockId: 1, version: 1 },
         {
@@ -7359,12 +7359,12 @@ test("native toggle_summary_version follows the subagent policy", async (t) => {
         },
     )
     assert.equal(result, "Block #1 summary set to v1.")
-    const listing = await native.execute("fetch_summary_versions", { blockId: 1 })
+    const listing = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(listing, /Active version: v1 \(original\)/)
     assert.match(listing, /2 version\(s\) available/)
 })
 
-test("native toggle_summary_version is omitted by DCP deny and disabled setup with an allow control", async (t) => {
+test("v2 toggle_summary_version is omitted by DCP deny and disabled setup with an allow control", async (t) => {
     const { h, contextMessages } = await seedV2ToggleCommittedBlock(t, {
         original: "Original parser findings.",
     })
@@ -7431,7 +7431,7 @@ async function seedV2ExpansionCommittedBlock(
     } = {},
 ) {
     const sessionID = `ses_native_expand_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     await h.enter()
     await stageBlock(
         h,
@@ -7471,20 +7471,20 @@ async function enterV2ExpansionTransaction(
         entry.callID,
         "enter_housekeeping",
     )
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
         ...options,
     })
-    await native.execute("enter_housekeeping", {}, entry)
-    return { native, entry }
+    await v2Harness.execute("enter_housekeeping", {}, entry)
+    return { v2Harness, entry }
 }
 
-test("native expand_block registers the shared schema, description, codemode and result", async (t) => {
+test("v2 expand_block registers the shared schema, description, codemode and result", async (t) => {
     const { h, contextMessages } = await seedV2ExpansionCommittedBlock(t)
-    const { native } = await enterV2ExpansionTransaction(t, h, contextMessages)
-    const definition = native.requiredTool("expand_block")
+    const { v2Harness } = await enterV2ExpansionTransaction(t, h, contextMessages)
+    const definition = v2Harness.requiredTool("expand_block")
     assert.equal(definition.input?.type, "object")
     assert.equal(definition.input?.additionalProperties, false)
     assert.deepEqual([...(definition.input?.required ?? [])].sort(), ["blockId", "endId"])
@@ -7495,7 +7495,7 @@ test("native expand_block registers the shared schema, description, codemode and
     assert.equal(definition.description, EXPAND_BLOCK_DESCRIPTION)
 
     const result = await recordV2ToolResult(
-        native,
+        v2Harness,
         "expand_block",
         { blockId: 1, endId: "m0003" },
         {
@@ -7512,13 +7512,13 @@ test("native expand_block registers the shared schema, description, codemode and
     assert.ok(draft.effectiveMessageIds.includes("msg_source_3"))
 })
 
-test("native expand_block accumulates distinct draft coverage while committed coverage and end stay unchanged", async (t) => {
+test("v2 expand_block accumulates distinct draft coverage while committed coverage and end stay unchanged", async (t) => {
     const { h, contextMessages } = await seedV2ExpansionCommittedBlock(t)
-    const { native } = await enterV2ExpansionTransaction(t, h, contextMessages)
+    const { v2Harness } = await enterV2ExpansionTransaction(t, h, contextMessages)
     const committedBefore = await persistedBlockById(h.sessionID)
 
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "expand_block",
         { blockId: 1, endId: "m0003" },
         {
@@ -7539,7 +7539,7 @@ test("native expand_block accumulates distinct draft coverage while committed co
     )
 
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "expand_block",
         { blockId: 1, endId: "m0004" },
         {
@@ -7568,11 +7568,11 @@ test("native expand_block accumulates distinct draft coverage while committed co
     )
 })
 
-test("native expand_block publishes coverage and one edited version at forced leave for a fresh setup", async (t) => {
+test("v2 expand_block publishes coverage and one edited version at forced leave for a fresh setup", async (t) => {
     const { h, contextMessages } = await seedV2ExpansionCommittedBlock(t)
-    const { native } = await enterV2ExpansionTransaction(t, h, contextMessages)
+    const { v2Harness } = await enterV2ExpansionTransaction(t, h, contextMessages)
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "expand_block",
         { blockId: 1, endId: "m0004" },
         {
@@ -7582,7 +7582,7 @@ test("native expand_block publishes coverage and one edited version at forced le
         },
     )
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "append_summary",
         { blockId: 1, text: " Expanded detail." },
         {
@@ -7600,10 +7600,10 @@ test("native expand_block publishes coverage and one edited version at forced le
         messageID: "msg_native_expand_publish_leave",
         callID: "call_native_expand_publish_leave",
     }
-    const receipt = await native.execute("leave_housekeeping", { force: true }, leave)
+    const receipt = await v2Harness.execute("leave_housekeeping", { force: true }, leave)
     assert.match(receipt, /Housekeeping complete/)
     assert.match(receipt, /b1 v2/)
-    native.appendToolCall(
+    v2Harness.appendToolCall(
         leave.messageID,
         leave.callID,
         "leave_housekeeping",
@@ -7630,7 +7630,7 @@ test("native expand_block publishes coverage and one edited version at forced le
         ] },
         { role: "tool", content: [{ type: "tool-result", id: "call_expanded_projection", name: "read", result: { type: "text", value: "Expanded covered result" } }] },
     ]
-    const checkProjection = async (host: typeof native) => {
+    const checkProjection = async (host: typeof v2Harness) => {
         const request = { sessionID: h.sessionID, messages: structuredClone(projectionSource), options: {} }
         await host.projectContext(request)
         assert.equal(request.messages.filter((message) => message.id?.startsWith("msg_dcp_block_")).length, 1)
@@ -7639,12 +7639,12 @@ test("native expand_block publishes coverage and one edited version at forced le
         assert.match(JSON.stringify(request.messages), /Parser findings\. Expanded detail\./)
         assert.doesNotMatch(JSON.stringify(request.messages), /Expanded covered|Original covered|call_expanded_projection/)
     }
-    await checkProjection(native)
+    await checkProjection(v2Harness)
 
     const fresh = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
-        contextMessages: native.getContext(),
+        contextMessages: v2Harness.getContext(),
     })
     const listing = await fresh.execute("fetch_summary_versions", { blockId: 1 })
     assert.match(listing, /Active version: v2 \(rewrite\)/)
@@ -7654,26 +7654,26 @@ test("native expand_block publishes coverage and one edited version at forced le
         await fresh.execute("fetch_summary_versions", { blockId: 1, version: 2 }),
         "Block #1 — Parser\nv2 (rewrite):\n\nParser findings. Expanded detail.",
     )
-    fresh.setContext(native.getContext().filter((message) => message.id !== committed?.compressMessageId))
+    fresh.setContext(v2Harness.getContext().filter((message) => message.id !== committed?.compressMessageId))
     await checkProjection(fresh)
 })
 
-test("native expand_block retries the same message and call without reapplying a differing endpoint, including restart", async (t) => {
+test("v2 expand_block retries the same message and call without reapplying a differing endpoint, including restart", async (t) => {
     const { h, contextMessages } = await seedV2ExpansionCommittedBlock(t)
-    const { native } = await enterV2ExpansionTransaction(t, h, contextMessages)
+    const { v2Harness } = await enterV2ExpansionTransaction(t, h, contextMessages)
     const retry = {
         messageID: "msg_native_expand_retry",
         callID: "call_native_expand_retry",
     }
     const firstResult = await recordV2ToolResult(
-        native,
+        v2Harness,
         "expand_block",
         { blockId: 1, endId: "m0003" },
         retry,
     )
     assert.match(firstResult, /range to m0003/)
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "expand_block",
         { blockId: 1, endId: "m0004" },
         {
@@ -7687,7 +7687,7 @@ test("native expand_block retries the same message and call without reapplying a
     assert.ok(afterDistinct.effectiveMessageIds.includes("msg_source_4"))
 
     assert.equal(
-        await native.execute("expand_block", { blockId: 1, endId: "m0004" }, retry),
+        await v2Harness.execute("expand_block", { blockId: 1, endId: "m0004" }, retry),
         firstResult,
     )
     assert.deepEqual(await persistedActiveDraftBlock(h.sessionID), afterDistinct)
@@ -7695,7 +7695,7 @@ test("native expand_block retries the same message and call without reapplying a
     const fresh = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
-        contextMessages: native.getContext(),
+        contextMessages: v2Harness.getContext(),
     })
     assert.equal(
         await fresh.execute("expand_block", { blockId: 1, endId: "m0003" }, retry),
@@ -7704,9 +7704,9 @@ test("native expand_block retries the same message and call without reapplying a
     assert.deepEqual(await persistedActiveDraftBlock(h.sessionID), afterDistinct)
 })
 
-test("native expand_block requires an active housekeeping transaction and then recovers", async (t) => {
+test("v2 expand_block requires an active housekeeping transaction and then recovers", async (t) => {
     const { h, contextMessages } = await seedV2ExpansionCommittedBlock(t)
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
@@ -7714,7 +7714,7 @@ test("native expand_block requires an active housekeeping transaction and then r
     const committedBefore = await persistedBlockById(h.sessionID)
 
     await assert.rejects(
-        native.execute(
+        v2Harness.execute(
             "expand_block",
             { blockId: 1, endId: "m0003" },
             { messageID: "msg_native_expand_no_entry", callID: "call_native_expand_no_entry" },
@@ -7728,7 +7728,7 @@ test("native expand_block requires an active housekeeping transaction and then r
         messageID: `msg_native_expand_recovery_entry_${suffix}`,
         callID: `call_native_expand_recovery_entry_${suffix}`,
     }
-    const recoveryContext = native.getContext()
+    const recoveryContext = v2Harness.getContext()
     pushV2RunningCall(
         recoveryContext,
         h.sessionID,
@@ -7772,11 +7772,11 @@ for (const { name, args, error } of [
         error: /reference|boundary/i,
     },
 ]) {
-    test(`native expand_block rejects ${name} and preserves draft coverage, summary edits and recovery`, async (t) => {
+    test(`v2 expand_block rejects ${name} and preserves draft coverage, summary edits and recovery`, async (t) => {
         const { h, contextMessages } = await seedV2ExpansionCommittedBlock(t)
-        const { native } = await enterV2ExpansionTransaction(t, h, contextMessages)
+        const { v2Harness } = await enterV2ExpansionTransaction(t, h, contextMessages)
         await recordV2ToolResult(
-            native,
+            v2Harness,
             "expand_block",
             { blockId: 1, endId: "m0003" },
             {
@@ -7785,7 +7785,7 @@ for (const { name, args, error } of [
             },
         )
         await recordV2ToolResult(
-            native,
+            v2Harness,
             "append_summary",
             { blockId: 1, text: " Keep staged details." },
             {
@@ -7796,10 +7796,10 @@ for (const { name, args, error } of [
         )
         const draftBefore = await persistedActiveDraftBlock(h.sessionID)
         const committedBefore = await persistedBlockById(h.sessionID)
-        const versionsBefore = await native.execute("fetch_summary_versions", { blockId: 1 })
+        const versionsBefore = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
 
         await assert.rejects(
-            native.execute("expand_block", args, {
+            v2Harness.execute("expand_block", args, {
                 messageID: `msg_native_expand_invalid_call_${name}`,
                 callID: `call_native_expand_invalid_call_${name}`,
             }),
@@ -7807,10 +7807,10 @@ for (const { name, args, error } of [
         )
         assert.deepEqual(await persistedActiveDraftBlock(h.sessionID), draftBefore)
         assert.deepEqual(await persistedBlockById(h.sessionID), committedBefore)
-        assert.equal(await native.execute("fetch_summary_versions", { blockId: 1 }), versionsBefore)
+        assert.equal(await v2Harness.execute("fetch_summary_versions", { blockId: 1 }), versionsBefore)
 
         await recordV2ToolResult(
-            native,
+            v2Harness,
             "expand_block",
             { blockId: 1, endId: "m0004" },
             {
@@ -7823,8 +7823,8 @@ for (const { name, args, error } of [
             messageID: `msg_native_expand_invalid_leave_${name}`,
             callID: `call_native_expand_invalid_leave_${name}`,
         }
-        const receipt = await native.execute("leave_housekeeping", { force: true }, leave)
-        native.appendToolCall(
+        const receipt = await v2Harness.execute("leave_housekeeping", { force: true }, leave)
+        v2Harness.appendToolCall(
             leave.messageID,
             leave.callID,
             "leave_housekeeping",
@@ -7846,7 +7846,7 @@ for (const { name, args, error } of [
     })
 }
 
-test("native expand_block rejects overlap with another committed active block and preserves both drafts", async (t) => {
+test("v2 expand_block rejects overlap with another committed active block and preserves both drafts", async (t) => {
     const { h, contextMessages } = await seedV2ExpansionCommittedBlock(t, {
         second: {
             summary: "Documented API findings.",
@@ -7854,9 +7854,9 @@ test("native expand_block rejects overlap with another committed active block an
             endId: "m0004",
         },
     })
-    const { native } = await enterV2ExpansionTransaction(t, h, contextMessages)
+    const { v2Harness } = await enterV2ExpansionTransaction(t, h, contextMessages)
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "append_summary",
         { blockId: 1, text: " Retained pending detail." },
         {
@@ -7870,7 +7870,7 @@ test("native expand_block rejects overlap with another committed active block an
     const secondCommittedBefore = await persistedBlockById(h.sessionID, 2)
 
     await assert.rejects(
-        native.execute(
+        v2Harness.execute(
             "expand_block",
             { blockId: 1, endId: "m0003" },
             {
@@ -7889,8 +7889,8 @@ test("native expand_block rejects overlap with another committed active block an
         messageID: "msg_native_expand_overlap_leave",
         callID: "call_native_expand_overlap_leave",
     }
-    const receipt = await native.execute("leave_housekeeping", { force: true }, leave)
-    native.appendToolCall(
+    const receipt = await v2Harness.execute("leave_housekeeping", { force: true }, leave)
+    v2Harness.appendToolCall(
         leave.messageID,
         leave.callID,
         "leave_housekeeping",
@@ -7905,16 +7905,16 @@ test("native expand_block rejects overlap with another committed active block an
     assert.deepEqual(secondCommitted, secondCommittedBefore)
 })
 
-test("native expand_block preserves existing covered IDs when the endpoint moves earlier", async (t) => {
+test("v2 expand_block preserves existing covered IDs when the endpoint moves earlier", async (t) => {
     const { h, contextMessages } = await seedV2ExpansionCommittedBlock(t, {
         endId: "m0004",
     })
-    const { native } = await enterV2ExpansionTransaction(t, h, contextMessages)
+    const { v2Harness } = await enterV2ExpansionTransaction(t, h, contextMessages)
     const committedBefore = await persistedBlockById(h.sessionID)
     assert.equal(committedBefore?.endId, "m0004")
 
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "expand_block",
         { blockId: 1, endId: "m0002" },
         {
@@ -7934,8 +7934,8 @@ test("native expand_block preserves existing covered IDs when the endpoint moves
         messageID: "msg_native_expand_earlier_leave",
         callID: "call_native_expand_earlier_leave",
     }
-    const receipt = await native.execute("leave_housekeeping", { force: true }, leave)
-    native.appendToolCall(
+    const receipt = await v2Harness.execute("leave_housekeeping", { force: true }, leave)
+    v2Harness.appendToolCall(
         leave.messageID,
         leave.callID,
         "leave_housekeeping",
@@ -7949,15 +7949,15 @@ test("native expand_block preserves existing covered IDs when the endpoint moves
     }
 })
 
-test("native expand_block keeps two sessions' draft coverage isolated in one setup", async (t) => {
+test("v2 expand_block keeps two sessions' draft coverage isolated in one setup", async (t) => {
     const firstSessionID = `ses_native_expand_isolated_first_${randomUUID()}`
     const first = await createHousekeepingHarness(t, {
-        messages: nativeFixtureMessages(firstSessionID),
+        messages: v2FixtureMessages(firstSessionID),
     })
     await commitBlock(first)
     const secondSessionID = `ses_native_expand_isolated_second_${randomUUID()}`
     const second = await createHousekeepingHarness(t, {
-        messages: nativeFixtureMessages(secondSessionID),
+        messages: v2FixtureMessages(secondSessionID),
     })
     await commitBlock(second)
     const firstContext = toV2History(first.history)
@@ -7985,22 +7985,22 @@ test("native expand_block keeps two sessions' draft coverage isolated in one set
         "enter_housekeeping",
     )
 
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: first.root,
         sessionID: first.sessionID,
         contextMessages: firstContext,
     })
-    native.setContextFor(second.sessionID, secondContext)
-    native.setSessionInfoFor(first.sessionID, { id: first.sessionID })
-    native.setSessionInfoFor(second.sessionID, { id: second.sessionID })
+    v2Harness.setContextFor(second.sessionID, secondContext)
+    v2Harness.setSessionInfoFor(first.sessionID, { id: first.sessionID })
+    v2Harness.setSessionInfoFor(second.sessionID, { id: second.sessionID })
 
-    await native.execute("enter_housekeeping", {}, firstEntry)
-    await native.execute("enter_housekeeping", {}, {
+    await v2Harness.execute("enter_housekeeping", {}, firstEntry)
+    await v2Harness.execute("enter_housekeeping", {}, {
         ...secondEntry,
         sessionID: second.sessionID,
     })
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "expand_block",
         { blockId: 1, endId: "m0003" },
         {
@@ -8010,7 +8010,7 @@ test("native expand_block keeps two sessions' draft coverage isolated in one set
         },
     )
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "expand_block",
         { blockId: 1, endId: "m0004" },
         {
@@ -8034,8 +8034,8 @@ test("native expand_block keeps two sessions' draft coverage isolated in one set
         messageID: "msg_native_expand_isolated_first_leave",
         callID: "call_native_expand_isolated_first_leave",
     }
-    const firstReceipt = await native.execute("leave_housekeeping", { force: true }, firstLeave)
-    native.appendToolCall(
+    const firstReceipt = await v2Harness.execute("leave_housekeeping", { force: true }, firstLeave)
+    v2Harness.appendToolCall(
         firstLeave.messageID,
         firstLeave.callID,
         "leave_housekeeping",
@@ -8047,8 +8047,8 @@ test("native expand_block keeps two sessions' draft coverage isolated in one set
         callID: "call_native_expand_isolated_second_leave",
         sessionID: second.sessionID,
     }
-    const secondReceipt = await native.execute("leave_housekeeping", { force: true }, secondLeave)
-    native.appendToolCall(
+    const secondReceipt = await v2Harness.execute("leave_housekeeping", { force: true }, secondLeave)
+    v2Harness.appendToolCall(
         secondLeave.messageID,
         secondLeave.callID,
         "leave_housekeeping",
@@ -8064,9 +8064,9 @@ test("native expand_block keeps two sessions' draft coverage isolated in one set
     assert.equal(secondCommitted?.effectiveMessageIds.includes("msg_source_3"), true)
 })
 
-test("native expand_block asserts permission before any session read and reports its native source", async (t) => {
+test("v2 expand_block asserts permission before any session read and reports its v2 source", async (t) => {
     const { h, contextMessages } = await seedV2ExpansionCommittedBlock(t)
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
@@ -8074,20 +8074,20 @@ test("native expand_block asserts permission before any session read and reports
     })
     const messageID = "msg_native_expand_permission"
     const callID = "call_native_expand_permission"
-    native.requiredTool("expand_block")
+    v2Harness.requiredTool("expand_block")
 
     let returned: unknown
     await assert.rejects(async () => {
-        returned = await native.execute(
+        returned = await v2Harness.execute(
             "expand_block",
             { blockId: 1, endId: "m0003" },
             { messageID, callID },
         )
     }, /permission|denied/i)
     assert.equal(returned, undefined)
-    assert.equal(native.context.mock.callCount(), 0)
-    assert.equal(native.get.mock.callCount(), 0)
-    assert.deepEqual(native.assertPermission.mock.calls.at(-1)?.arguments[0], {
+    assert.equal(v2Harness.context.mock.callCount(), 0)
+    assert.equal(v2Harness.get.mock.callCount(), 0)
+    assert.deepEqual(v2Harness.assertPermission.mock.calls.at(-1)?.arguments[0], {
         sessionID: h.sessionID,
         agent: "assistant",
         action: "expand_block",
@@ -8096,14 +8096,14 @@ test("native expand_block asserts permission before any session read and reports
     })
 })
 
-test("native expand_block propagates history and metadata read failures", async (t) => {
+test("v2 expand_block propagates history and metadata read failures", async (t) => {
     const { h, contextMessages } = await seedV2ExpansionCommittedBlock(t)
 
     const historyFailure = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
-        contextError: new Error("native history read failed"),
+        contextError: new Error("v2 history read failed"),
     })
     assert.ok(historyFailure.tool("expand_block"))
     await assert.rejects(
@@ -8115,7 +8115,7 @@ test("native expand_block propagates history and metadata read failures", async 
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
-        getError: new Error("native session metadata read failed"),
+        getError: new Error("v2 session metadata read failed"),
     })
     assert.ok(metadataFailure.tool("expand_block"))
     await assert.rejects(
@@ -8124,7 +8124,7 @@ test("native expand_block propagates history and metadata read failures", async 
     )
 })
 
-test("native expand_block follows the subagent policy", async (t) => {
+test("v2 expand_block follows the subagent policy", async (t) => {
     const { h, contextMessages } = await seedV2ExpansionCommittedBlock(t)
     const sessionInfo = { id: h.sessionID, parentID: "msg_parent_session" }
 
@@ -8148,12 +8148,12 @@ test("native expand_block follows the subagent policy", async (t) => {
         /subagent|sub-agent|parent/i,
     )
 
-    const { native } = await enterV2ExpansionTransaction(t, h, contextMessages, {
+    const { v2Harness } = await enterV2ExpansionTransaction(t, h, contextMessages, {
         sessionInfo,
         allowSubAgents: true,
     })
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "expand_block",
         { blockId: 1, endId: "m0003" },
         {
@@ -8164,7 +8164,7 @@ test("native expand_block follows the subagent policy", async (t) => {
     assert.equal((await persistedActiveDraftBlock(h.sessionID)).endId, "m0003")
 })
 
-test("native expand_block is omitted by DCP deny and disabled setup with an allow control", async (t) => {
+test("v2 expand_block is omitted by DCP deny and disabled setup with an allow control", async (t) => {
     const { h, contextMessages } = await seedV2ExpansionCommittedBlock(t)
 
     const allowed = await createV2Harness(t, {
@@ -8192,7 +8192,7 @@ test("native expand_block is omitted by DCP deny and disabled setup with an allo
     assert.deepEqual(disabled.definitions, [])
 })
 
-function nativeRecallToolMessage(
+function v2RecallToolMessage(
     sessionID: string,
     messageID: string,
     tool: string,
@@ -8221,7 +8221,7 @@ function nativeRecallToolMessage(
     return message
 }
 
-function nativeRecallMessages(sessionID: string, prefix = "RECALL"): WithParts[] {
+function v2RecallMessages(sessionID: string, prefix = "RECALL"): WithParts[] {
     return [
         ordinaryMessage(
             sessionID,
@@ -8247,7 +8247,7 @@ function nativeRecallMessages(sessionID: string, prefix = "RECALL"): WithParts[]
             "assistant",
             `${prefix}_BETA_TEXT applied the expiry fix to token.`,
         ),
-        nativeRecallToolMessage(
+        v2RecallToolMessage(
             sessionID,
             "msg_recall_5",
             "read",
@@ -8263,7 +8263,7 @@ function nativeRecallMessages(sessionID: string, prefix = "RECALL"): WithParts[]
     ]
 }
 
-function nativeTextMessage(
+function v2TextMessage(
     messageID: string,
     role: "user" | "assistant",
     text: string,
@@ -8287,7 +8287,7 @@ async function seedV2RecallFixture(
     const prefix = options.prefix ?? "RECALL"
     const sessionID = `ses_native_recall_${randomUUID()}`
     const h = await createHousekeepingHarness(t, {
-        messages: nativeRecallMessages(sessionID, prefix),
+        messages: v2RecallMessages(sessionID, prefix),
     })
     if (options.blocks !== false) {
         await h.enter()
@@ -8316,14 +8316,14 @@ async function enterV2RecallTransaction(
         entry.callID,
         "enter_housekeeping",
     )
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
         ...options,
     })
-    await native.execute("enter_housekeeping", {}, entry)
-    return { native, entry }
+    await v2Harness.execute("enter_housekeeping", {}, entry)
+    return { v2Harness, entry }
 }
 
 async function persistedHousekeepingOperationCount(sessionID: string): Promise<number> {
@@ -8331,14 +8331,14 @@ async function persistedHousekeepingOperationCount(sessionID: string): Promise<n
     return fixture?.housekeeping?.operationRecords?.length ?? 0
 }
 
-test("native recall_compressed registers the shared schema, runtime description, codemode and result", async (t) => {
+test("v2 recall_compressed registers the shared schema, runtime description, codemode and result", async (t) => {
     const { h, contextMessages } = await seedV2RecallFixture(t)
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
-    const definition = native.requiredTool("recall_compressed")
+    const definition = v2Harness.requiredTool("recall_compressed")
     assert.equal(definition.input?.type, "object")
     assert.equal(definition.input?.additionalProperties, false)
     assert.deepEqual([...(definition.input?.required ?? [])], ["action"])
@@ -8360,7 +8360,7 @@ test("native recall_compressed registers the shared schema, runtime description,
     assert.equal(definition.options?.codemode, false)
     assert.equal(definition.description, RECALL_COMPRESSED + RECALL_FORMAT_EXTENSION)
 
-    const result = await native.execute("recall_compressed", {
+    const result = await v2Harness.execute("recall_compressed", {
         action: "get",
         messageId: "m0001",
     })
@@ -8369,37 +8369,37 @@ test("native recall_compressed registers the shared schema, runtime description,
     assert.doesNotMatch(result, /BLOCK_ONE_SUMMARY/)
 })
 
-test("native recall_compressed uses the configured runtime description", async (t) => {
+test("v2 recall_compressed uses the configured runtime description", async (t) => {
     const { h, contextMessages } = await seedV2RecallFixture(t)
     const overrideDir = join(h.root, ".opencode", "dcp-prompts", "overrides")
     await mkdir(overrideDir, { recursive: true })
     await writeFile(join(overrideDir, "recall.md"), "Configured recall instructions.\n")
 
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
         customPrompts: true,
     })
-    const definition = native.requiredTool("recall_compressed")
+    const definition = v2Harness.requiredTool("recall_compressed")
     assert.match(definition.description, /Configured recall instructions\./)
     assert.match(definition.description, /THE FORMAT OF RECALL_COMPRESSED/)
     assert.doesNotMatch(definition.description, /lets you retrieve original messages/)
 })
 
-test("native recall_compressed gets original user and assistant text instead of the summary", async (t) => {
+test("v2 recall_compressed gets original user and assistant text instead of the summary", async (t) => {
     const { h, contextMessages } = await seedV2RecallFixture(t)
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
-    const user = await native.execute("recall_compressed", { action: "get", messageId: "m0001" })
+    const user = await v2Harness.execute("recall_compressed", { action: "get", messageId: "m0001" })
     assert.match(user, /--- user ---/)
     assert.match(user, /RECALL_USER_TEXT Fix the auth bug token origin\./)
     assert.doesNotMatch(user, /BLOCK_ONE_SUMMARY/)
 
-    const assistant = await native.execute("recall_compressed", {
+    const assistant = await v2Harness.execute("recall_compressed", {
         action: "get",
         messageId: "m0002",
     })
@@ -8408,18 +8408,18 @@ test("native recall_compressed gets original user and assistant text instead of 
     assert.doesNotMatch(assistant, /BLOCK_ONE_SUMMARY/)
 })
 
-test("native recall_compressed retrieves and searches native tool text content", async (t) => {
+test("v2 recall_compressed retrieves and searches v2 tool text content", async (t) => {
     const { h, contextMessages } = await seedV2RecallFixture(t)
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
-    const get = await native.execute("recall_compressed", { action: "get", messageId: "m0005" })
+    const get = await v2Harness.execute("recall_compressed", { action: "get", messageId: "m0005" })
     assert.match(get, /\[tool:read\] RECALL_TOOL_OUTPUT export function validateToken/)
     assert.doesNotMatch(get, /RECALL_USER_TEXT|RECALL_BETA_TEXT/)
 
-    const search = await native.execute("recall_compressed", {
+    const search = await v2Harness.execute("recall_compressed", {
         action: "search",
         query: "TOOL_OUTPUT",
         blockId: 2,
@@ -8429,14 +8429,14 @@ test("native recall_compressed retrieves and searches native tool text content",
     assert.doesNotMatch(search, /RECALL_USER_TEXT|RECALL_OUTSIDE_MARKER/)
 })
 
-test("native recall_compressed returns inclusive message ranges in original order", async (t) => {
+test("v2 recall_compressed returns inclusive message ranges in original order", async (t) => {
     const { h, contextMessages } = await seedV2RecallFixture(t)
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
-    const result = await native.execute("recall_compressed", {
+    const result = await v2Harness.execute("recall_compressed", {
         action: "get",
         messageIdStart: "m0001",
         messageIdEnd: "m0003",
@@ -8471,15 +8471,15 @@ for (const scenario of [
         error: /Provide a messageId/,
     },
 ]) {
-    test(`native recall_compressed get rejects ${scenario.title}`, async (t) => {
+    test(`v2 recall_compressed get rejects ${scenario.title}`, async (t) => {
         const { h, contextMessages } = await seedV2RecallFixture(t)
-        const native = await createV2Harness(t, {
+        const v2Harness = await createV2Harness(t, {
             root: h.root,
             sessionID: h.sessionID,
             contextMessages,
         })
         await assert.rejects(
-            native.execute("recall_compressed", scenario.input),
+            v2Harness.execute("recall_compressed", scenario.input),
             scenario.error,
         )
     })
@@ -8530,28 +8530,28 @@ for (const scenario of [
         count: /Found 3 match/,
     },
 ]) {
-    test(`native recall_compressed search covers ${scenario.title}`, async (t) => {
+    test(`v2 recall_compressed search covers ${scenario.title}`, async (t) => {
         const { h, contextMessages } = await seedV2RecallFixture(t)
-        const native = await createV2Harness(t, {
+        const v2Harness = await createV2Harness(t, {
             root: h.root,
             sessionID: h.sessionID,
             contextMessages,
         })
-        const result = await native.execute("recall_compressed", scenario.input)
+        const result = await v2Harness.execute("recall_compressed", scenario.input)
         assert.match(result, scenario.count)
         for (const marker of scenario.included) assert.ok(result.includes(marker), marker)
         for (const marker of scenario.excluded) assert.equal(result.includes(marker), false, marker)
     })
 }
 
-test("native recall_compressed search matches regex patterns case-insensitively", async (t) => {
+test("v2 recall_compressed search matches regex patterns case-insensitively", async (t) => {
     const { h, contextMessages } = await seedV2RecallFixture(t)
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
-    const result = await native.execute("recall_compressed", {
+    const result = await v2Harness.execute("recall_compressed", {
         action: "search",
         query: "recall_(assistant|nonexistent)_text",
     })
@@ -8559,15 +8559,15 @@ test("native recall_compressed search matches regex patterns case-insensitively"
     assert.match(result, /RECALL_ASSISTANT_TEXT/)
 })
 
-test("native recall_compressed search reports no matches", async (t) => {
+test("v2 recall_compressed search reports no matches", async (t) => {
     const { h, contextMessages } = await seedV2RecallFixture(t)
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
     assert.equal(
-        await native.execute("recall_compressed", {
+        await v2Harness.execute("recall_compressed", {
             action: "search",
             query: "RECALL_NO_SUCH_MARKER",
         }),
@@ -8575,57 +8575,57 @@ test("native recall_compressed search reports no matches", async (t) => {
     )
 })
 
-test("native recall_compressed search reports no messages without compressed blocks", async (t) => {
+test("v2 recall_compressed search reports no messages without compressed blocks", async (t) => {
     const sessionID = `ses_native_recall_empty_${randomUUID()}`
     const h = await createHousekeepingHarness(t, {
-        messages: nativeRecallMessages(sessionID, "EMPTY"),
+        messages: v2RecallMessages(sessionID, "EMPTY"),
     })
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
     })
     assert.equal(
-        await native.execute("recall_compressed", { action: "search", query: "." }),
+        await v2Harness.execute("recall_compressed", { action: "search", query: "." }),
         "No messages to search.",
     )
 })
 
-test("native recall_compressed search rejects an invalid regex with a nonempty target", async (t) => {
+test("v2 recall_compressed search rejects an invalid regex with a nonempty target", async (t) => {
     const { h, contextMessages } = await seedV2RecallFixture(t)
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
     await assert.rejects(
-        native.execute("recall_compressed", { action: "search", query: "[" }),
+        v2Harness.execute("recall_compressed", { action: "search", query: "[" }),
         /Invalid search pattern/,
     )
 })
 
-test("native recall_compressed search rejects a missing query", async (t) => {
+test("v2 recall_compressed search rejects a missing query", async (t) => {
     const { h, contextMessages } = await seedV2RecallFixture(t)
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
     await assert.rejects(
-        native.execute("recall_compressed", { action: "search" }),
+        v2Harness.execute("recall_compressed", { action: "search" }),
         /Query is required/,
     )
 })
 
-test("native recall_compressed search rejects an absent block", async (t) => {
+test("v2 recall_compressed search rejects an absent block", async (t) => {
     const { h, contextMessages } = await seedV2RecallFixture(t)
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
     await assert.rejects(
-        native.execute("recall_compressed", { action: "search", query: ".", blockId: 99 }),
+        v2Harness.execute("recall_compressed", { action: "search", query: ".", blockId: 99 }),
         /Block 99 not found/,
     )
 })
@@ -8648,9 +8648,9 @@ for (const action of ["get", "search"] as const) {
             error: /reversed/i,
         },
     ]) {
-        test(`native recall_compressed ${action} rejects ${scenario.title}`, async (t) => {
+        test(`v2 recall_compressed ${action} rejects ${scenario.title}`, async (t) => {
             const { h, contextMessages } = await seedV2RecallFixture(t)
-            const native = await createV2Harness(t, {
+            const v2Harness = await createV2Harness(t, {
                 root: h.root,
                 sessionID: h.sessionID,
                 contextMessages,
@@ -8660,20 +8660,20 @@ for (const action of ["get", "search"] as const) {
                     ? { action, query: ".", ...scenario.range }
                     : { action, ...scenario.range }
             await assert.rejects(
-                native.execute("recall_compressed", input),
+                v2Harness.execute("recall_compressed", input),
                 scenario.error,
             )
         })
     }
 }
 
-test("native recall excludes completed housekeeping interior text and tool output", async (t) => {
+test("v2 recall excludes completed housekeeping interior text and tool output", async (t) => {
     const sessionID = `ses_native_recall_interior_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     await h.enter()
     h.addText("private-recall-note", "HOUSEKEEPING_RECALL_PRIVATE token investigation")
     h.history.push(
-        nativeRecallToolMessage(
+        v2RecallToolMessage(
             sessionID,
             "private-recall-tool",
             "read",
@@ -8688,12 +8688,12 @@ test("native recall excludes completed housekeeping interior text and tool outpu
     await stageBlock(h, "Cross-boundary ordinary findings.", "m0001", "m0005")
     await h.leave({ force: true })
 
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages: toV2History(h.history),
     })
-    const range = await native.execute("recall_compressed", {
+    const range = await v2Harness.execute("recall_compressed", {
         action: "get",
         messageIdStart: "m0001",
         messageIdEnd: "m0005",
@@ -8705,7 +8705,7 @@ test("native recall excludes completed housekeeping interior text and tool outpu
         /HOUSEKEEPING_RECALL_PRIVATE|HOUSEKEEPING_RECALL_TOOL_PRIVATE|\[tool:enter_housekeeping\]|\[tool:leave_housekeeping\]/,
     )
     assert.equal(
-        await native.execute("recall_compressed", {
+        await v2Harness.execute("recall_compressed", {
             action: "search",
             query: "HOUSEKEEPING_RECALL",
         }),
@@ -8713,7 +8713,7 @@ test("native recall excludes completed housekeeping interior text and tool outpu
     )
 })
 
-test("native recall restricts active-mode sources to messages captured at entry", async (t) => {
+test("v2 recall restricts active-mode sources to messages captured at entry", async (t) => {
     const sessionID = `ses_native_recall_active_${randomUUID()}`
     const h = await createHousekeepingHarness(t, {
         messages: [
@@ -8735,19 +8735,19 @@ test("native recall restricts active-mode sources to messages captured at entry"
         entry.callID,
         "enter_housekeeping",
     )
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
-    await native.execute("enter_housekeeping", {}, entry)
-    const live = native.getContext()
+    await v2Harness.execute("enter_housekeeping", {}, entry)
+    const live = v2Harness.getContext()
     live.splice(
         2,
         0,
-        nativeTextMessage("msg_active_post", "user", "POST_ENTRY_SECRET must stay hidden", 25),
+        v2TextMessage("msg_active_post", "user", "POST_ENTRY_SECRET must stay hidden", 25),
     )
-    native.setContext(live)
+    v2Harness.setContext(live)
 
     for (const input of [
         { action: "get", messageIdStart: "m0001", messageIdEnd: "m0003" },
@@ -8758,7 +8758,7 @@ test("native recall restricts active-mode sources to messages captured at entry"
             messageIdEnd: "m0003",
         },
     ]) {
-        const result = await native.execute("recall_compressed", input)
+        const result = await v2Harness.execute("recall_compressed", input)
         assert.match(result, input.action === "get" ? /3 message\(s\)/ : /Found 3 match/)
         assert.match(result, /ACTIVE_FIRST inbound/)
         assert.match(result, /ACTIVE_THIRD follow-up/)
@@ -8766,11 +8766,11 @@ test("native recall restricts active-mode sources to messages captured at entry"
     }
 })
 
-test("native recall sees active expanded draft coverage without changing committed coverage or operations", async (t) => {
+test("v2 recall sees active expanded draft coverage without changing committed coverage or operations", async (t) => {
     const { h, contextMessages } = await seedV2RecallFixture(t)
-    const { native } = await enterV2RecallTransaction(t, h, contextMessages)
+    const { v2Harness } = await enterV2RecallTransaction(t, h, contextMessages)
     await recordV2ToolResult(
-        native,
+        v2Harness,
         "expand_block",
         { blockId: 1, endId: "m0003" },
         {
@@ -8790,21 +8790,21 @@ test("native recall sees active expanded draft coverage without changing committ
     const operationsBefore = await persistedHousekeepingOperationCount(h.sessionID)
     assert.ok(operationsBefore > 0)
 
-    const single = await native.execute("recall_compressed", {
+    const single = await v2Harness.execute("recall_compressed", {
         action: "search",
         query: "RECALL_OUTSIDE_MARKER",
         blockId: 1,
     })
     assert.match(single, /Found 1 match/)
     assert.match(single, /RECALL_OUTSIDE_MARKER/)
-    const expanded = await native.execute("recall_compressed", {
+    const expanded = await v2Harness.execute("recall_compressed", {
         action: "search",
         query: ".",
         blockId: 1,
     })
     assert.match(expanded, /Found 3 match/)
     assert.doesNotMatch(expanded, /RECALL_BETA_TEXT/)
-    const recalled = await native.execute("recall_compressed", {
+    const recalled = await v2Harness.execute("recall_compressed", {
         action: "get",
         messageId: "m0003",
     })
@@ -8815,16 +8815,16 @@ test("native recall sees active expanded draft coverage without changing committ
     assert.deepEqual(await persistedBlockById(h.sessionID, 1), committedBefore)
 })
 
-test("native recall retrieves committed content without entering housekeeping", async (t) => {
+test("v2 recall retrieves committed content without entering housekeeping", async (t) => {
     const { h, contextMessages } = await seedV2RecallFixture(t)
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
     })
-    const got = await native.execute("recall_compressed", { action: "get", messageId: "m0001" })
+    const got = await v2Harness.execute("recall_compressed", { action: "get", messageId: "m0001" })
     assert.match(got, /RECALL_USER_TEXT/)
-    const searched = await native.execute("recall_compressed", {
+    const searched = await v2Harness.execute("recall_compressed", {
         action: "search",
         query: "RECALL_ASSISTANT_TEXT",
         blockId: 1,
@@ -8833,24 +8833,24 @@ test("native recall retrieves committed content without entering housekeeping", 
     assert.match(searched, /RECALL_ASSISTANT_TEXT/)
 })
 
-test("native recall keeps two sessions isolated in one setup", async (t) => {
+test("v2 recall keeps two sessions isolated in one setup", async (t) => {
     const first = await seedV2RecallFixture(t, { prefix: "FIRST_SESSION" })
     const second = await seedV2RecallFixture(t, { prefix: "SECOND_SESSION" })
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: first.h.root,
         sessionID: first.h.sessionID,
         contextMessages: first.contextMessages,
     })
-    native.setContextFor(second.h.sessionID, second.contextMessages)
-    native.setSessionInfoFor(first.h.sessionID, { id: first.h.sessionID })
-    native.setSessionInfoFor(second.h.sessionID, { id: second.h.sessionID })
+    v2Harness.setContextFor(second.h.sessionID, second.contextMessages)
+    v2Harness.setSessionInfoFor(first.h.sessionID, { id: first.h.sessionID })
+    v2Harness.setSessionInfoFor(second.h.sessionID, { id: second.h.sessionID })
 
-    const firstResult = await native.execute(
+    const firstResult = await v2Harness.execute(
         "recall_compressed",
         { action: "search", query: "." },
         { sessionID: first.h.sessionID },
     )
-    const secondResult = await native.execute(
+    const secondResult = await v2Harness.execute(
         "recall_compressed",
         { action: "search", query: "." },
         { sessionID: second.h.sessionID },
@@ -8861,9 +8861,9 @@ test("native recall keeps two sessions isolated in one setup", async (t) => {
     assert.doesNotMatch(secondResult, /FIRST_SESSION/)
 })
 
-test("native recall asserts permission before any session read and reports its native source", async (t) => {
+test("v2 recall asserts permission before any session read and reports its v2 source", async (t) => {
     const { h, contextMessages } = await seedV2RecallFixture(t)
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID: h.sessionID,
         contextMessages,
@@ -8871,19 +8871,19 @@ test("native recall asserts permission before any session read and reports its n
     })
     const messageID = "msg_native_recall_permission"
     const callID = "call_native_recall_permission"
-    native.requiredTool("recall_compressed")
+    v2Harness.requiredTool("recall_compressed")
 
     await assert.rejects(
-        native.execute(
+        v2Harness.execute(
             "recall_compressed",
             { action: "get", messageId: "m0001" },
             { messageID, callID },
         ),
         /permission|denied/i,
     )
-    assert.equal(native.context.mock.callCount(), 0)
-    assert.equal(native.get.mock.callCount(), 0)
-    assert.deepEqual(native.assertPermission.mock.calls.at(-1)?.arguments[0], {
+    assert.equal(v2Harness.context.mock.callCount(), 0)
+    assert.equal(v2Harness.get.mock.callCount(), 0)
+    assert.deepEqual(v2Harness.assertPermission.mock.calls.at(-1)?.arguments[0], {
         sessionID: h.sessionID,
         agent: "assistant",
         action: "recall_compressed",
@@ -8895,32 +8895,32 @@ test("native recall asserts permission before any session read and reports its n
 for (const scenario of [
     {
         title: "history",
-        options: { contextError: new Error("native history read failed") },
+        options: { contextError: new Error("v2 history read failed") },
         error: /history/i,
     },
     {
         title: "metadata",
-        options: { getError: new Error("native session metadata read failed") },
+        options: { getError: new Error("v2 session metadata read failed") },
         error: /metadata/i,
     },
 ]) {
-    test(`native recall propagates ${scenario.title} read failures`, async (t) => {
+    test(`v2 recall propagates ${scenario.title} read failures`, async (t) => {
         const { h, contextMessages } = await seedV2RecallFixture(t)
-        const native = await createV2Harness(t, {
+        const v2Harness = await createV2Harness(t, {
             root: h.root,
             sessionID: h.sessionID,
             contextMessages,
             ...scenario.options,
         })
-        assert.ok(native.tool("recall_compressed"))
+        assert.ok(v2Harness.tool("recall_compressed"))
         await assert.rejects(
-            native.execute("recall_compressed", { action: "get", messageId: "m0001" }),
+            v2Harness.execute("recall_compressed", { action: "get", messageId: "m0001" }),
             scenario.error,
         )
     })
 }
 
-test("native recall follows the subagent policy", async (t) => {
+test("v2 recall follows the subagent policy", async (t) => {
     const { h, contextMessages } = await seedV2RecallFixture(t)
     const sessionInfo = { id: h.sessionID, parentID: "msg_parent_session" }
 
@@ -8950,7 +8950,7 @@ test("native recall follows the subagent policy", async (t) => {
     )
 })
 
-test("native recall is omitted by DCP deny and disabled setup with an allow control", async (t) => {
+test("v2 recall is omitted by DCP deny and disabled setup with an allow control", async (t) => {
     const { h, contextMessages } = await seedV2RecallFixture(t)
 
     const allowed = await createV2Harness(t, {
@@ -8980,7 +8980,7 @@ test("native recall is omitted by DCP deny and disabled setup with an allow cont
 
 test("v2 server commands register dcp only when commands and DCP are enabled", async (t) => {
     const sessionID = `ses_server_commands_gate_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
 
     const enabled = await createV2Harness(t, {
         root: h.root,
@@ -9019,48 +9019,48 @@ test("v2 server commands register dcp only when commands and DCP are enabled", a
 
 test("v2 server commands stats output is queued display-only synthetic without a prompt", async (t) => {
     const sessionID = `ses_server_commands_stats_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
-    const native = await createV2Harness(t, {
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID,
         contextMessages: toV2History(h.history),
         commandSurface: true,
     })
 
-    await native.runCommand("stats")
+    await v2Harness.runCommand("stats")
 
-    assert.equal(native.synthetic.mock.callCount(), 1)
-    const call = native.synthetic.mock.calls[0]?.arguments[0] as any
+    assert.equal(v2Harness.synthetic.mock.callCount(), 1)
+    const call = v2Harness.synthetic.mock.calls[0]?.arguments[0] as any
     assert.equal(call.sessionID, sessionID)
     assert.match(call.text, /DCP Statistics/)
     assert.match(call.text, /All-time:/)
     assert.equal(call.metadata?.hyperdcp?.displayOnly, true)
     assert.equal(call.description, call.text)
     assert.equal(call.resume, false)
-    assert.equal(native.prompt.mock.callCount(), 0)
-    assert.ok(native.context.mock.callCount() > 0)
-    for (const contextCall of native.context.mock.calls)
+    assert.equal(v2Harness.prompt.mock.callCount(), 0)
+    assert.ok(v2Harness.context.mock.callCount() > 0)
+    for (const contextCall of v2Harness.context.mock.calls)
         assert.deepEqual(contextCall.arguments[0], { sessionID })
 })
 
 test("v2 server commands manual mutation outputs display-only text isolated per session", async (t) => {
     const sessionID = `ses_server_commands_manual_a_${randomUUID()}`
     const otherSessionID = `ses_server_commands_manual_b_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
-    const native = await createV2Harness(t, {
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID,
         contextMessages: toV2History(h.history),
         commandSurface: true,
     })
-    native.setContextFor(otherSessionID, toV2History(nativeFixtureMessages(otherSessionID)))
-    native.setSessionInfoFor(otherSessionID, { id: otherSessionID, parentID: undefined })
+    v2Harness.setContextFor(otherSessionID, toV2History(v2FixtureMessages(otherSessionID)))
+    v2Harness.setSessionInfoFor(otherSessionID, { id: otherSessionID, parentID: undefined })
 
-    await native.runCommand("manual on")
-    await native.runCommand("manual on", { sessionID: otherSessionID })
+    await v2Harness.runCommand("manual on")
+    await v2Harness.runCommand("manual on", { sessionID: otherSessionID })
 
-    assert.equal(native.synthetic.mock.callCount(), 2)
-    const calls = native.synthetic.mock.calls.map((call) => call.arguments[0] as any)
+    assert.equal(v2Harness.synthetic.mock.callCount(), 2)
+    const calls = v2Harness.synthetic.mock.calls.map((call) => call.arguments[0] as any)
     assert.equal(calls[0]?.sessionID, sessionID)
     assert.equal(calls[1]?.sessionID, otherSessionID)
     for (const call of calls) {
@@ -9068,13 +9068,13 @@ test("v2 server commands manual mutation outputs display-only text isolated per 
         assert.equal(call.metadata?.hyperdcp?.displayOnly, true)
         assert.equal(call.resume, false)
     }
-    assert.equal(native.prompt.mock.callCount(), 0)
+    assert.equal(v2Harness.prompt.mock.callCount(), 0)
 })
 
 test("v2 server commands compress generation prompts with supplied focus and delivery", async (t) => {
     const sessionID = `ses_server_commands_compress_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
-    const native = await createV2Harness(t, {
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID,
         contextMessages: toV2History(h.history),
@@ -9084,15 +9084,15 @@ test("v2 server commands compress generation prompts with supplied focus and del
     const agents = [{ name: "reviewer" }]
     const skills = [{ id: "skill_review" }]
 
-    await native.runCommand("compress inspect parser boundary", {
+    await v2Harness.runCommand("compress inspect parser boundary", {
         delivery: "queue",
         files,
         agents,
         skills,
     })
 
-    assert.equal(native.prompt.mock.callCount(), 1)
-    const call = native.prompt.mock.calls[0]?.arguments[0] as any
+    assert.equal(v2Harness.prompt.mock.callCount(), 1)
+    const call = v2Harness.prompt.mock.calls[0]?.arguments[0] as any
     assert.equal(call.sessionID, sessionID)
     assert.match(call.text, /COMPRESS FLOW/)
     assert.match(call.text, /Additional user focus:\ninspect parser boundary/)
@@ -9100,44 +9100,44 @@ test("v2 server commands compress generation prompts with supplied focus and del
     assert.deepEqual(call.files, files)
     assert.deepEqual(call.agents, agents)
     assert.deepEqual(call.skills, skills)
-    assert.equal(native.synthetic.mock.callCount(), 0)
+    assert.equal(v2Harness.synthetic.mock.callCount(), 0)
 })
 
 test("v2 server commands rewrite generation prompts with supplied block aspect and delivery", async (t) => {
     const sessionID = `ses_server_commands_rewrite_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const contextMessages = await seedVersionedSummaryFixture(h)
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID,
         contextMessages,
         commandSurface: true,
     })
 
-    await native.runCommand("rewrite 1 tighten examples", { delivery: "steer" })
+    await v2Harness.runCommand("rewrite 1 tighten examples", { delivery: "steer" })
 
-    assert.equal(native.prompt.mock.callCount(), 1)
-    const call = native.prompt.mock.calls[0]?.arguments[0] as any
+    assert.equal(v2Harness.prompt.mock.callCount(), 1)
+    const call = v2Harness.prompt.mock.calls[0]?.arguments[0] as any
     assert.equal(call.sessionID, sessionID)
     assert.match(call.text, /Rewrite the summary for compression block #1\./)
     assert.match(call.text, /instruction: "tighten examples"/)
     assert.equal(call.delivery, "steer")
-    assert.equal(native.synthetic.mock.callCount(), 0)
+    assert.equal(v2Harness.synthetic.mock.callCount(), 0)
 })
 
 test("v2 server commands persist editor memo and summary files across setup restart", async (t) => {
     const sessionID = `ses_server_editor_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const contextMessages = await seedVersionedSummaryFixture(h)
     const options = { root: h.root, sessionID, contextMessages, commandSurface: true }
-    const native = await createV2Harness(t, options)
+    const v2Harness = await createV2Harness(t, options)
     const memoFile = join(h.root, "memo.md")
     const summaryFile = join(h.root, "summary.md")
     await writeFile(memoFile, "Saved memo from editor")
     await writeFile(summaryFile, "Saved summary from editor")
 
-    await native.runCommand(`memo-file ${memoFile}`)
-    await native.runCommand(`edit-file 1 ${summaryFile}`)
+    await v2Harness.runCommand(`memo-file ${memoFile}`)
+    await v2Harness.runCommand(`edit-file 1 ${summaryFile}`)
 
     const persisted = await readFile(getSessionFilePath(sessionID), "utf8")
     assert.match(persisted, /Saved memo from editor/)
@@ -9145,12 +9145,12 @@ test("v2 server commands persist editor memo and summary files across setup rest
     const restarted = await createV2Harness(t, options)
     assert.equal((await restarted.readMemo()).content, "Saved memo from editor")
     assert.match(await restarted.execute("fetch_summary_versions", { blockId: 1 }), /Saved summary from editor/)
-    assert.equal(native.prompt.mock.callCount(), 0)
+    assert.equal(v2Harness.prompt.mock.callCount(), 0)
 })
 
 test("v2 server commands exclude owned display-only synthetic while keeping ordinary synthetic", async (t) => {
     const sessionID = `ses_server_commands_display_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const contextMessages = toV2History(h.history)
     contextMessages.push({
         id: "msg_owned_context_output",
@@ -9166,7 +9166,7 @@ test("v2 server commands exclude owned display-only synthetic while keeping ordi
         metadata: { source: "goal" },
         time: { created: 21 },
     })
-    const native = await createV2Harness(t, {
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID,
         contextMessages,
@@ -9196,7 +9196,7 @@ test("v2 server commands exclude owned display-only synthetic while keeping ordi
             },
         ],
     }
-    await native.projectContext(request)
+    await v2Harness.projectContext(request)
 
     const ids = request.messages.map((message) => message.id)
     assert.equal(ids.includes("msg_owned_request_output"), false)
@@ -9208,50 +9208,50 @@ test("v2 server commands exclude owned display-only synthetic while keeping ordi
 
 test("v2 server commands generation admission failure propagates without synthetic output", async (t) => {
     const sessionID = `ses_server_commands_error_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: nativeFixtureMessages(sessionID) })
-    const native = await createV2Harness(t, {
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID,
         contextMessages: toV2History(h.history),
         commandSurface: true,
     })
-    native.prompt.mock.mockImplementation(async () => {
+    v2Harness.prompt.mock.mockImplementation(async () => {
         throw new Error("generation admission denied")
     })
 
-    await assert.rejects(native.runCommand("compress"), /generation admission denied/)
+    await assert.rejects(v2Harness.runCommand("compress"), /generation admission denied/)
 
-    assert.equal(native.synthetic.mock.callCount(), 0)
+    assert.equal(v2Harness.synthetic.mock.callCount(), 0)
 })
 
 async function runV2NotificationLifecycle(
     t: TestContext,
     options: Omit<V2HarnessOptions, "root" | "sessionID" | "contextMessages"> & {
-        configureV2?: (native: any) => void
+        configureV2?: (v2Harness: any) => void
     } = {},
 ) {
     const sessionID = `ses_native_notification_${randomUUID()}`
     const h = await createHousekeepingHarness(t, {
-        messages: nativeFixtureMessages(sessionID),
+        messages: v2FixtureMessages(sessionID),
         mode: "range",
     })
-    const { configureV2, ...nativeOptions } = options
-    const native = await createV2Harness(t, {
+    const { configureV2, ...v2Options } = options
+    const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID,
         contextMessages: toV2History(h.history),
         commandSurface: true,
         compressMode: "range",
-        ...nativeOptions,
+        ...v2Options,
     })
-    configureV2?.(native)
+    configureV2?.(v2Harness)
     const suffix = nextV2FixtureSuffix()
     const enter = {
         messageID: `msg_notify_enter_${suffix}`,
         callID: `call_notify_enter_${suffix}`,
     }
-    native.appendToolCall(enter.messageID, enter.callID, "enter_housekeeping", {}, { status: "running" })
-    await native.execute("enter_housekeeping", {}, enter)
+    v2Harness.appendToolCall(enter.messageID, enter.callID, "enter_housekeeping", {}, { status: "running" })
+    await v2Harness.execute("enter_housekeeping", {}, enter)
     const input = {
         topic: "Parser",
         content: [{ startId: "m0001", endId: "m0002", summary: "Parser findings." }],
@@ -9260,46 +9260,46 @@ async function runV2NotificationLifecycle(
         messageID: `msg_notify_compress_${suffix}`,
         callID: `call_notify_compress_${suffix}`,
     }
-    native.appendToolCall(compress.messageID, compress.callID, "compress", input, { status: "running" })
-    await native.execute("compress", input, compress)
+    v2Harness.appendToolCall(compress.messageID, compress.callID, "compress", input, { status: "running" })
+    await v2Harness.execute("compress", input, compress)
     const leave = {
         messageID: `msg_notify_leave_${suffix}`,
         callID: `call_notify_leave_${suffix}`,
     }
-    const receipt = await native.execute("leave_housekeeping", { force: true }, leave)
-    native.appendToolCall(
+    const receipt = await v2Harness.execute("leave_housekeeping", { force: true }, leave)
+    v2Harness.appendToolCall(
         leave.messageID,
         leave.callID,
         "leave_housekeeping",
         { force: true },
         { text: receipt, created: 30 },
     )
-    return { h, native, receipt, sessionID }
+    return { h, v2Harness, receipt, sessionID }
 }
 
 test("v2 compression notifications stay silent when notifications are off", async (t) => {
-    const { h, native } = await runV2NotificationLifecycle(t, {
+    const { h, v2Harness } = await runV2NotificationLifecycle(t, {
         pruneNotification: "off",
         pruneNotificationType: "chat",
         showCompression: true,
     })
 
-    assert.equal(native.synthetic.mock.callCount(), 0)
-    assert.equal(native.toastEvents.length, 0)
+    assert.equal(v2Harness.synthetic.mock.callCount(), 0)
+    assert.equal(v2Harness.toastEvents.length, 0)
     const committed = await persistedBlockById(h.sessionID)
     assert.equal(committed?.endId, "m0002")
     assert.ok(committed?.effectiveMessageIds.includes("msg_source_1"))
 })
 
 test("v2 compression messages deliver owned display-only synthetic and keep the committed block", async (t) => {
-    const { h, native, sessionID } = await runV2NotificationLifecycle(t, {
+    const { h, v2Harness, sessionID } = await runV2NotificationLifecycle(t, {
         pruneNotification: "detailed",
         pruneNotificationType: "chat",
         showCompression: true,
     })
 
-    assert.equal(native.synthetic.mock.callCount(), 1)
-    const call = native.synthetic.mock.calls[0]?.arguments[0] as any
+    assert.equal(v2Harness.synthetic.mock.callCount(), 1)
+    const call = v2Harness.synthetic.mock.calls[0]?.arguments[0] as any
     assert.equal(call.sessionID, sessionID)
     assert.equal(call.resume, false)
     assert.equal(call.metadata?.hyperdcp?.displayOnly, true)
@@ -9308,30 +9308,30 @@ test("v2 compression messages deliver owned display-only synthetic and keep the 
     assert.match(call.text, /Topic: Parser/)
     assert.match(call.text, /Items: 2 messages/)
     assert.match(call.text, /Compression \(~/)
-    assert.equal(native.toastEvents.length, 0)
+    assert.equal(v2Harness.toastEvents.length, 0)
     const committed = await persistedBlockById(h.sessionID)
     assert.equal(committed?.endId, "m0002")
     assert.ok(committed?.effectiveMessageIds.includes("msg_source_1"))
 })
 
 test("v2 compression toasts emit through the registered notification RPC", async (t) => {
-    const { h, native, sessionID } = await runV2NotificationLifecycle(t, {
+    const { h, v2Harness, sessionID } = await runV2NotificationLifecycle(t, {
         pruneNotification: "detailed",
         pruneNotificationType: "toast",
         showCompression: true,
-        configureV2(native) {
-            Object.assign(native.host.location, { workspaceID: "ws_notification" })
+        configureV2(v2Harness) {
+            Object.assign(v2Harness.host.location, { workspaceID: "ws_notification" })
         },
     })
 
-    assert.equal(native.rpcRegister.mock.callCount(), 1)
-    const registration = native.rpcRegistrations[0]
+    assert.equal(v2Harness.rpcRegister.mock.callCount(), 1)
+    const registration = v2Harness.rpcRegistrations[0]
     assert.equal(registration?.definition?.id, "hyperdcp-notifications")
     assert.deepEqual(registration?.definition?.methods, {})
     assert.equal(registration?.definition?.events?.toast?.schema?.type, "object")
     assert.deepEqual(registration?.handlers, {})
-    assert.equal(native.toastEvents.length, 1)
-    const payload = native.toastEvents[0] as any
+    assert.equal(v2Harness.toastEvents.length, 1)
+    const payload = v2Harness.toastEvents[0] as any
     assert.equal(payload.sessionID, sessionID)
     assert.equal(payload.workspaceID, "ws_notification")
     assert.equal(payload.title, "DCP: Compress Notification")
@@ -9342,25 +9342,25 @@ test("v2 compression toasts emit through the registered notification RPC", async
     assert.match(payload.message, /Topic: Parser/)
     assert.match(payload.message, /Items: 2 messages/)
     assert.match(payload.message, /Compression \(~/)
-    assert.equal(native.synthetic.mock.callCount(), 0)
+    assert.equal(v2Harness.synthetic.mock.callCount(), 0)
     const committed = await persistedBlockById(h.sessionID)
     assert.equal(committed?.endId, "m0002")
 })
 
 test("v2 compression notification delivery failure leaves the commit intact", async (t) => {
-    const { h, native, receipt } = await runV2NotificationLifecycle(t, {
+    const { h, v2Harness, receipt } = await runV2NotificationLifecycle(t, {
         pruneNotification: "detailed",
         pruneNotificationType: "chat",
         showCompression: true,
-        configureV2(native) {
-            native.synthetic.mock.mockImplementation(async () => {
+        configureV2(v2Harness) {
+            v2Harness.synthetic.mock.mockImplementation(async () => {
                 throw new Error("notification delivery unavailable")
             })
         },
     })
 
     assert.match(receipt, /Housekeeping complete/)
-    assert.equal(native.synthetic.mock.callCount(), 1)
+    assert.equal(v2Harness.synthetic.mock.callCount(), 1)
     const committed = await persistedBlockById(h.sessionID)
     assert.equal(committed?.endId, "m0002")
     assert.ok(committed?.effectiveMessageIds.includes("msg_source_1"))

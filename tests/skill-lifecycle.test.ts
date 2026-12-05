@@ -25,7 +25,7 @@ function skillRecord(name: string, overrides: Partial<SkillContext> = {}): Skill
     }
 }
 
-function nativeResult(name: string, output = `Loaded ${name}`) {
+function hostResult(name: string, output = `Loaded ${name}`) {
     return {
         title: `Load ${name}`,
         output,
@@ -87,7 +87,7 @@ function definitions(h: HousekeepingHarness) {
     }
 }
 
-test("skill definition handler advertises force without altering native parameters or unrelated tools", async (t) => {
+test("skill definition handler advertises force without altering host parameters or unrelated tools", async (t) => {
     const h = await createHousekeepingHarness(t)
     const handler = createSkillToolDefinitionHandler(h.ctx)
     const parameters = { native: { marker: "zod-parameters" } }
@@ -111,12 +111,12 @@ test("skill definition handler advertises force without altering native paramete
     assert.equal(output.jsonSchema.required.includes("name"), true)
     assert.equal(output.jsonSchema.required.includes("force"), false)
 
-    const nativeOutput: any = { description: "Native skill", parameters }
-    await handler({ toolID: "skill" }, nativeOutput)
-    assert.equal(nativeOutput.parameters, parameters)
-    assert.equal(nativeOutput.description, "Native skill")
-    assert.equal(nativeOutput.jsonSchema.properties.name?.type, "string")
-    assert.equal(nativeOutput.jsonSchema.properties.force?.type, "boolean")
+    const hostOutput: any = { description: "Native skill", parameters }
+    await handler({ toolID: "skill" }, hostOutput)
+    assert.equal(hostOutput.parameters, parameters)
+    assert.equal(hostOutput.description, "Native skill")
+    assert.equal(hostOutput.jsonSchema.properties.name?.type, "string")
+    assert.equal(hostOutput.jsonSchema.properties.force?.type, "boolean")
 
     const readOutput: any = {
         description: "Read a file",
@@ -128,14 +128,14 @@ test("skill definition handler advertises force without altering native paramete
     assert.deepEqual(readOutput, snapshot)
 })
 
-test("successful native skill load publishes one owned record and survives restart", async (t) => {
+test("successful host skill load publishes one owned record and survives restart", async (t) => {
     const h = await createHousekeepingHarness(t)
     const protectedRecord = skillRecord("protected")
     await seedSkills(h, [], [protectedRecord])
     const { before, after } = definitions(h)
     const args = { name: "demo" }
-    const result = nativeResult("demo", "Native skill body")
-    let nativeCalls = 0
+    const result = hostResult("demo", "Native skill body")
+    let hostCalls = 0
     const contentRevisionBefore = h.ctx.state.contentRevision
     const revisionBefore = h.ctx.state.revision
 
@@ -143,13 +143,13 @@ test("successful native skill load publishes one owned record and survives resta
     assert.deepEqual(h.ctx.state.loadedSkills, [])
     assert.deepEqual(h.ctx.state.protectedSkills, [protectedRecord])
 
-    const native = async (received: any) => {
-        nativeCalls += 1
+    const hostExecute = async (received: any) => {
+        hostCalls += 1
         assert.deepEqual(received, args)
         return result
     }
-    const returned = await native(args)
-    assert.equal(nativeCalls, 1)
+    const returned = await hostExecute(args)
+    assert.equal(hostCalls, 1)
     await after(
         { tool: "skill", sessionID: h.sessionID, callID: "load-demo", args },
         { title: returned.title, output: returned.output, metadata: returned.metadata },
@@ -185,30 +185,30 @@ test("successful native skill load publishes one owned record and survives resta
     assert.deepEqual(h.ctx.state.protectedSkills, [protectedRecord])
 })
 
-test("duplicate native skill load rejects before invoking the native runner", async (t) => {
+test("duplicate host skill load rejects before invoking the host runner", async (t) => {
     const h = await createHousekeepingHarness(t)
     const loaded = skillRecord("demo")
     const protectedRecord = skillRecord("protected")
     await seedSkills(h, [loaded], [protectedRecord])
     const { before, after } = definitions(h)
-    let nativeCalls = 0
-    const native = async () => {
-        nativeCalls += 1
-        return nativeResult("demo")
+    let hostCalls = 0
+    const hostExecute = async () => {
+        hostCalls += 1
+        return hostResult("demo")
     }
-    const runNative = async (callID: string, args: { name: string; force?: boolean }) => {
+    const runHost = async (callID: string, args: { name: string; force?: boolean }) => {
         await before({ tool: "skill", sessionID: h.sessionID, callID }, { args })
-        const result = await native()
+        const result = await hostExecute()
         await after({ tool: "skill", sessionID: h.sessionID, callID, args }, result)
     }
 
-    await assert.rejects(runNative("duplicate", { name: "demo" }), /already|loaded|force/i)
+    await assert.rejects(runHost("duplicate", { name: "demo" }), /already|loaded|force/i)
     await assert.rejects(
-        runNative("duplicate-false", { name: "demo", force: false }),
+        runHost("duplicate-false", { name: "demo", force: false }),
         /already|loaded|force/i,
     )
 
-    assert.equal(nativeCalls, 0)
+    assert.equal(hostCalls, 0)
     assert.deepEqual(h.ctx.state.loadedSkills, [loaded])
     assert.deepEqual(h.ctx.state.protectedSkills, [protectedRecord])
     const persisted = await readPersistedSkills(h)
@@ -216,7 +216,7 @@ test("duplicate native skill load rejects before invoking the native runner", as
     assert.deepEqual(persisted.protectedSkills, [protectedRecord])
 })
 
-test("forced reload removes the previous record before native execution and publishes the replacement", async (t) => {
+test("forced reload removes the previous record before host execution and publishes the replacement", async (t) => {
     const h = await createHousekeepingHarness(t)
     const existing = skillRecord("demo", { output: "old output" })
     const other = skillRecord("other")
@@ -224,21 +224,21 @@ test("forced reload removes the previous record before native execution and publ
     await seedSkills(h, [existing, other], [protectedRecord])
     const { before, after } = definitions(h)
     const args = { name: "demo", force: true }
-    const result = nativeResult("demo", "forced output")
-    let nativeCalls = 0
+    const result = hostResult("demo", "forced output")
+    let hostCalls = 0
 
     await before({ tool: "skill", sessionID: h.sessionID, callID: "force-demo" }, { args })
     assert.deepEqual(h.ctx.state.loadedSkills, [other])
-    const persistedBeforeNative = await readPersistedSkills(h)
-    assert.deepEqual(persistedBeforeNative.loadedSkills, [other])
+    const persistedBeforeHost = await readPersistedSkills(h)
+    assert.deepEqual(persistedBeforeHost.loadedSkills, [other])
 
-    const native = async () => {
-        nativeCalls += 1
+    const hostExecute = async () => {
+        hostCalls += 1
         assert.deepEqual(h.ctx.state.loadedSkills, [other])
         return result
     }
-    const returned = await native()
-    assert.equal(nativeCalls, 1)
+    const returned = await hostExecute()
+    assert.equal(hostCalls, 1)
     await after(
         { tool: "skill", sessionID: h.sessionID, callID: "force-demo", args },
         { title: returned.title, output: returned.output, metadata: returned.metadata },
@@ -260,12 +260,12 @@ test("forced reload removes the previous record before native execution and publ
     assert.deepEqual(h.ctx.state.protectedSkills, [protectedRecord])
 })
 
-test("failed fresh native load never marks the skill loaded", async (t) => {
+test("failed fresh host load never marks the skill loaded", async (t) => {
     const h = await createHousekeepingHarness(t)
     const protectedRecord = skillRecord("protected")
     await seedSkills(h, [], [protectedRecord])
     const { before } = definitions(h)
-    let nativeCalls = 0
+    let hostCalls = 0
 
     await before(
         { tool: "skill", sessionID: h.sessionID, callID: "fresh-failure" },
@@ -274,11 +274,11 @@ test("failed fresh native load never marks the skill loaded", async (t) => {
     assert.deepEqual(h.ctx.state.loadedSkills, [])
 
     await assert.rejects(async () => {
-        nativeCalls += 1
-        throw new Error("native skill failed")
-    }, /native skill failed/)
+        hostCalls += 1
+        throw new Error("host skill failed")
+    }, /host skill failed/)
 
-    assert.equal(nativeCalls, 1)
+    assert.equal(hostCalls, 1)
     assert.deepEqual(h.ctx.state.loadedSkills, [])
     assert.deepEqual(h.ctx.state.protectedSkills, [protectedRecord])
 
@@ -287,7 +287,7 @@ test("failed fresh native load never marks the skill loaded", async (t) => {
     assert.deepEqual(h.ctx.state.protectedSkills, [protectedRecord])
 })
 
-test("failed forced native load leaves the skill unloaded in memory and on disk", async (t) => {
+test("failed forced host load leaves the skill unloaded in memory and on disk", async (t) => {
     const h = await createHousekeepingHarness(t)
     const existing = skillRecord("demo", { output: "old output" })
     const other = skillRecord("other")
@@ -295,19 +295,19 @@ test("failed forced native load leaves the skill unloaded in memory and on disk"
     await seedSkills(h, [existing, other], [protectedRecord])
     const { before } = definitions(h)
     const args = { name: "demo", force: true }
-    let nativeCalls = 0
+    let hostCalls = 0
 
     await before({ tool: "skill", sessionID: h.sessionID, callID: "force-failure" }, { args })
     assert.deepEqual(h.ctx.state.loadedSkills, [other])
-    const persistedBeforeNative = await readPersistedSkills(h)
-    assert.deepEqual(persistedBeforeNative.loadedSkills, [other])
+    const persistedBeforeHost = await readPersistedSkills(h)
+    assert.deepEqual(persistedBeforeHost.loadedSkills, [other])
 
     await assert.rejects(async () => {
-        nativeCalls += 1
-        throw new Error("native skill failed")
-    }, /native skill failed/)
+        hostCalls += 1
+        throw new Error("host skill failed")
+    }, /host skill failed/)
 
-    assert.equal(nativeCalls, 1)
+    assert.equal(hostCalls, 1)
     assert.deepEqual(h.ctx.state.loadedSkills, [other])
     assert.deepEqual(h.ctx.state.protectedSkills, [protectedRecord])
 
@@ -356,7 +356,7 @@ test("after replaces an existing loaded name at its ordered position with owned 
     await seedSkills(h, [first, second, third], [protectedRecord])
     const { after } = definitions(h)
     const args = { name: "second" }
-    const result = nativeResult("second", "replacement")
+    const result = hostResult("second", "replacement")
     const input = { tool: "skill", sessionID: h.sessionID, callID: "replace-second", args }
 
     await after(input, {
@@ -388,7 +388,7 @@ test("after replaces an existing loaded name at its ordered position with owned 
     })
 })
 
-test("overlapping native loads do not reserve names and publish in completion order", async (t) => {
+test("overlapping host loads do not reserve names and publish in completion order", async (t) => {
     const h = await createHousekeepingHarness(t)
     const protectedRecord = skillRecord("protected")
     await seedSkills(h, [], [protectedRecord])
@@ -407,17 +407,17 @@ test("overlapping native loads do not reserve names and publish in completion or
     await before({ tool: "skill", sessionID: h.sessionID, callID: "beta" }, { args: secondArgs })
     assert.deepEqual(h.ctx.state.loadedSkills, [])
 
-    const beta = nativeResult("beta", "beta output")
+    const beta = hostResult("beta", "beta output")
     await after(
         { tool: "skill", sessionID: h.sessionID, callID: "beta", args: secondArgs },
         { title: beta.title, output: beta.output, metadata: beta.metadata },
     )
-    const alpha = nativeResult("alpha", "alpha first")
+    const alpha = hostResult("alpha", "alpha first")
     await after(
         { tool: "skill", sessionID: h.sessionID, callID: "alpha-first", args: firstArgs },
         { title: alpha.title, output: alpha.output, metadata: alpha.metadata },
     )
-    const alphaAgain = nativeResult("alpha", "alpha overlap")
+    const alphaAgain = hostResult("alpha", "alpha overlap")
     await after(
         { tool: "skill", sessionID: h.sessionID, callID: "alpha-overlap", args: firstArgs },
         { title: alphaAgain.title, output: alphaAgain.output, metadata: alphaAgain.metadata },
@@ -449,7 +449,7 @@ test("non-skill hooks pass through without touching skill state", async (t) => {
     assert.deepEqual(h.ctx.state.protectedSkills, [protectedRecord])
 })
 
-test("native skill arguments require a non-empty string name and boolean force", async (t) => {
+test("host skill arguments require a non-empty string name and boolean force", async (t) => {
     const h = await createHousekeepingHarness(t)
     const protectedRecord = skillRecord("protected")
     await seedSkills(h, [], [protectedRecord])
@@ -536,13 +536,13 @@ test("unload of an unloaded skill rejects without changing state", async (t) => 
     assert.deepEqual(h.ctx.state.protectedSkills, [protectedRecord])
 })
 
-test("strict-save failure does not publish a native load", async (t) => {
+test("strict-save failure does not publish a host load", async (t) => {
     const h = await createHousekeepingHarness(t)
     const protectedRecord = skillRecord("protected")
     await seedSkills(h, [], [protectedRecord])
     const { after } = definitions(h)
     const args = { name: "demo" }
-    const result = nativeResult("demo")
+    const result = hostResult("demo")
 
     await withReadOnlyStorage(async () => {
         await assert.rejects(
@@ -590,7 +590,7 @@ test("strict-save failure during forced removal keeps the previous loaded record
     const protectedRecord = skillRecord("protected")
     await seedSkills(h, [demo], [protectedRecord])
     const { before } = definitions(h)
-    let nativeCalls = 0
+    let hostCalls = 0
 
     await withReadOnlyStorage(async () => {
         await assert.rejects(
@@ -602,7 +602,7 @@ test("strict-save failure during forced removal keeps the previous loaded record
         )
     })
 
-    assert.equal(nativeCalls, 0)
+    assert.equal(hostCalls, 0)
     assert.deepEqual(h.ctx.state.loadedSkills, [demo])
     assert.deepEqual(h.ctx.state.protectedSkills, [protectedRecord])
 
@@ -611,7 +611,7 @@ test("strict-save failure during forced removal keeps the previous loaded record
     assert.deepEqual(h.ctx.state.protectedSkills, [protectedRecord])
 })
 
-test("housekeeping guard permits native skill and unload_skill including functions prefix", async (t) => {
+test("housekeeping guard permits host skill and unload_skill including functions prefix", async (t) => {
     const h = await createHousekeepingHarness(t)
     await h.enter()
 

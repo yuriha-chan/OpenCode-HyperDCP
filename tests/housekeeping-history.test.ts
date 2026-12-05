@@ -570,7 +570,7 @@ test("duplicate identities keep every matching edit and use the last boundary", 
     assert.equal(outputOf(result[2].parts[0]), "receipt")
 })
 
-test("boundary matching ignores native part IDs and matches every recorded call", () => {
+test("boundary matching ignores host part IDs and matches every recorded call", () => {
     const messages = [
         message("m0", [toolPart("m0", "first", "shared"), toolPart("m0", "second", "shared")]),
         message("m1", [textPart("m1", "inside", "inside")]),
@@ -593,7 +593,7 @@ test("boundary matching ignores native part IDs and matches every recorded call"
     assert.equal(outputOf(result[0].parts[1]), EMPTY_ENTRY_PLACEHOLDER)
 })
 
-test("recorded boundaries still match after native part IDs change", () => {
+test("recorded boundaries still match after host part IDs change", () => {
     const transaction = completed("m2", "leave", "receipt", {
         entryMessageId: "m0",
         entryCallId: "shared",

@@ -45,7 +45,7 @@ const toastPayload = {
     duration: 5000,
 }
 
-test("native notification subscription shows matching-location toasts and unsubscribes", () => {
+test("v2 notification subscription shows matching-location toasts and unsubscribes", () => {
     const surface = createRpcSurface()
     const shown: any[] = []
 
@@ -87,7 +87,7 @@ test("native notification subscription shows matching-location toasts and unsubs
     assert.deepEqual(shown, [toastPayload])
 })
 
-test("native notification subscription ignores toasts from another location", () => {
+test("v2 notification subscription ignores toasts from another location", () => {
     const surface = createRpcSurface()
     const shown: any[] = []
 

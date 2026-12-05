@@ -8,15 +8,15 @@ import type { CompressionBlock } from "../lib/state"
 import { getCurrentTokenUsage } from "../lib/token-utils"
 import { normalizeV2History } from "../lib/v2-session"
 
-test("v2 assistant usage connects all native counters to shared current usage", () => {
+test("v2 assistant usage connects all v2 counters to shared current usage", () => {
     const tokens = { input: 2400, output: 600, reasoning: 150, cache: { read: 300, write: 50 } }
-    const native = [
+    const v2Messages = [
         { id: "usage_assistant", type: "assistant", tokens, content: [], time: { created: 4 } },
     ]
-    const original = structuredClone(native)
-    const messages = normalizeV2History(native, "usage_session")
+    const original = structuredClone(v2Messages)
+    const messages = normalizeV2History(v2Messages, "usage_session")
     assert.equal(getCurrentTokenUsage(createSessionState(), messages), 3500)
-    assert.deepEqual(native, original)
+    assert.deepEqual(v2Messages, original)
 })
 
 test("v2 assistant usage preserves missing-usage and compaction selection policy", () => {

@@ -165,11 +165,11 @@ for (const host of ["v1", "v2"])
         }
         const lastSummary = projectContextBlocks(request, state, new Logger(false), config)
         injectContextSubagents(request, state, config, lastSummary)
-        const nativeProtection = request.messages.find(
+        const v2Protection = request.messages.find(
             (message) => message.id === "msg_dcp_subagents",
         )
-        assert.match(JSON.stringify(nativeProtection), /DELIVERED_2/)
-        assert.doesNotMatch(JSON.stringify(nativeProtection), /DELIVERED_9|DELIVERED_20/)
+        assert.match(JSON.stringify(v2Protection), /DELIVERED_2/)
+        assert.doesNotMatch(JSON.stringify(v2Protection), /DELIVERED_9|DELIVERED_20/)
         injectContextSubagents(
             request,
             state,

@@ -12,7 +12,7 @@ import {
 
 test("v2 synthetic reports remain separate original sources for recall", async (t) => {
     const sessionID = "ses_synthetic_recall"
-    const native = [
+    const v2Messages = [
         {
             id: "msg_report_1",
             type: "synthetic",
@@ -28,11 +28,11 @@ test("v2 synthetic reports remain separate original sources for recall", async (
             time: { created: 2 },
         },
     ]
-    const original = structuredClone(native)
-    const messages = normalizeV2History(native, sessionID)
+    const original = structuredClone(v2Messages)
+    const messages = normalizeV2History(v2Messages, sessionID)
     assert.deepEqual(
         messages.map((message) => message.info.id),
-        native.map((message) => message.id),
+        v2Messages.map((message) => message.id),
     )
     const h = await createHousekeepingHarness(t, { messages })
     const first = await h.run("recall_compressed", { action: "get", messageId: "m0001" })
@@ -41,7 +41,7 @@ test("v2 synthetic reports remain separate original sources for recall", async (
     assert.doesNotMatch(first, /Fixed parser bug|Child finished/)
     assert.match(second, /Fixed parser bug/)
     assert.doesNotMatch(second, /Found parser bug|Child finished/)
-    assert.deepEqual(native, original)
+    assert.deepEqual(v2Messages, original)
 })
 
 for (const kind of ["inline", "uri"] as const) {
@@ -66,12 +66,12 @@ for (const kind of ["inline", "uri"] as const) {
                 source: { type: "inline" },
                 name: "empty.txt",
             })
-        const native = [
+        const v2Messages = [
             { id: "msg_attached_note", type: "user", text: "Review the attached note.", files },
         ]
-        const original = structuredClone(native)
+        const original = structuredClone(v2Messages)
         const h = await createHousekeepingHarness(t, {
-            messages: normalizeV2History(native, `ses_attachment_${kind}`),
+            messages: normalizeV2History(v2Messages, `ses_attachment_${kind}`),
         })
         const result = await h.run("recall_compressed", { action: "get", messageId: "m0001" })
         assert.match(result, /Review the attached note\./)
@@ -85,13 +85,13 @@ for (const kind of ["inline", "uri"] as const) {
             assert.match(result, /Description: Parser evidence/)
             assert.match(result, /Attached file: empty\.txt/)
         }
-        assert.deepEqual(native, original)
+        assert.deepEqual(v2Messages, original)
     })
 }
 
 for (const kind of ["uri", "inline"] as const) {
     test(`v2 ${kind} directory attachments remain readable original recall sources`, async (t) => {
-        const native = [
+        const v2Messages = [
             {
                 id: "msg_attached_directory",
                 type: "user",
@@ -115,9 +115,9 @@ for (const kind of ["uri", "inline"] as const) {
                 ],
             },
         ]
-        const original = structuredClone(native)
+        const original = structuredClone(v2Messages)
         const h = await createHousekeepingHarness(t, {
-            messages: normalizeV2History(native, `ses_directory_${kind}`),
+            messages: normalizeV2History(v2Messages, `ses_directory_${kind}`),
         })
         const result = await h.run("recall_compressed", { action: "get", messageId: "m0001" })
         assert.match(result, /Review this directory\./)
@@ -128,14 +128,14 @@ for (const kind of ["uri", "inline"] as const) {
         )
         assert.match(result, /Attached directory: directory/)
         assert.doesNotMatch(result, /undefined|parser%20fixtures/)
-        assert.deepEqual(native, original)
+        assert.deepEqual(v2Messages, original)
     })
 }
 
 for (const mime of ["image/png", "application/pdf"]) {
     test(`v2 ${mime} attachments preserve media and readable file locations`, async (t) => {
         const data = Buffer.from("BINARY_PAYLOAD_NOT_RECALL_TEXT").toString("base64")
-        const native = [
+        const v2Messages = [
             {
                 id: "msg_media",
                 type: "user",
@@ -150,8 +150,8 @@ for (const mime of ["image/png", "application/pdf"]) {
                 ],
             },
         ]
-        const original = structuredClone(native)
-        const messages = normalizeV2History(native, "ses_media")
+        const original = structuredClone(v2Messages)
+        const messages = normalizeV2History(v2Messages, "ses_media")
         const media = messages[0]!.parts.filter((part) => part.type === "file")
         assert.equal(media.length, 1)
         assert.equal(media[0]!.mime, mime)
@@ -162,7 +162,7 @@ for (const mime of ["image/png", "application/pdf"]) {
         assert.match(result, /Inspect the attachment\./)
         assert.match(result, /Attached file: \/project\/media evidence/)
         assert.doesNotMatch(result, /BINARY_PAYLOAD_NOT_RECALL_TEXT/)
-        assert.deepEqual(native, original)
+        assert.deepEqual(v2Messages, original)
     })
 }
 
@@ -174,15 +174,15 @@ test("v2 media history deduplicates only matching mentioned inline images", () =
         mention: { text: "@image" },
     }
     const pdf = { mime: "application/pdf", data: "Yg==", source: { type: "inline" as const } }
-    const native = [
+    const v2Messages = [
         {
             id: "msg_inline_media",
             type: "user",
             files: [image, { ...image }, { ...image, data: "Yw==" }, pdf, { ...pdf }],
         },
     ]
-    const original = structuredClone(native)
-    const messages = normalizeV2History(native, "ses_inline_media")
+    const original = structuredClone(v2Messages)
+    const messages = normalizeV2History(v2Messages, "ses_inline_media")
     const media = messages[0]!.parts.filter((part) => part.type === "file")
     assert.deepEqual(
         media.map((part) => part.url),
@@ -194,7 +194,7 @@ test("v2 media history deduplicates only matching mentioned inline images", () =
         ],
     )
     assert.equal(new Set(messages[0]!.parts.map((part) => part.id)).size, messages[0]!.parts.length)
-    assert.deepEqual(native, original)
+    assert.deepEqual(v2Messages, original)
 })
 
 test("v2 empty synthetic text does not substitute its display description", () => {

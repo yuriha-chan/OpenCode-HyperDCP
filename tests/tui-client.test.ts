@@ -59,7 +59,7 @@ test("v1 transport sends the legacy command payload and preserves legacy message
     ])
 })
 
-test("v2 transport sends the native command payload", async () => {
+test("v2 transport sends the v2 command payload", async () => {
     const commandCalls: Call[] = []
     const client = {
         session: {
@@ -75,7 +75,7 @@ test("v2 transport sends the native command payload", async () => {
     assert.deepEqual(commandCalls, [{ sessionID: "session-v2", name: "dcp", text: "compress 2 3" }])
 })
 
-test("v2 transport reads every message page in order and maps native fields", async () => {
+test("v2 transport reads every message page in order and maps v2 fields", async () => {
     const listCalls: Call[] = []
     const client = {
         message: {

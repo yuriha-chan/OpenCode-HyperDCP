@@ -2680,7 +2680,7 @@ test("missing required delta fails without manifest or live changes and recovers
     assert.equal(await h.readMemo(), "Delta memo.")
 })
 
-test("entry and leave persist ordered distinct source message IDs without native part identities", async (t) => {
+test("entry and leave persist ordered distinct source message IDs without host part identities", async (t) => {
     const h = await createHousekeepingHarness(t)
     await h.enter()
     const entryId = h.ctx.state.housekeeping?.entryMessageId

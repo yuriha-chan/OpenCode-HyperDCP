@@ -60,7 +60,7 @@ function buildCompactedMessages(sessionID: string): WithParts[] {
     ]
 }
 
-test("checkSession resets message id aliases after native compaction", async () => {
+test("checkSession resets message id aliases after host compaction", async () => {
     const sessionID = `ses_message_ids_after_compaction_${Date.now()}`
     const messages = buildCompactedMessages(sessionID)
     const state = createSessionState()
