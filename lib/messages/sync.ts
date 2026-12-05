@@ -71,6 +71,37 @@ export const syncCompressionBlocks = (
         }
     }
 
+    syncCompressionBlockMembership(state, messages)
+
+    const nextActiveBlockIds = messagesState.activeBlockIds
+    let deactivatedCount = 0
+    let reactivatedCount = 0
+
+    for (const blockId of previousActiveBlockIds) {
+        if (!nextActiveBlockIds.has(blockId)) {
+            deactivatedCount++
+        }
+    }
+    for (const blockId of nextActiveBlockIds) {
+        if (!previousActiveBlockIds.has(blockId)) {
+            reactivatedCount++
+        }
+    }
+
+    if (missingOriginBlockIds.length > 0 || deactivatedCount > 0 || reactivatedCount > 0) {
+        logger.info("Synced compress block state", {
+            missingOriginCount: missingOriginBlockIds.length,
+            deactivatedCount,
+            reactivatedCount,
+        })
+    }
+}
+
+export const syncCompressionBlockMembership = (
+    state: SessionState,
+    messages: WithParts[],
+): void => {
+    const messagesState = state.prune.messages
     const allBlockIdMembership = new Map<string, Set<number>>()
     const activeBlockIdMembership = new Map<string, Set<number>>()
     for (const [messageId, entry] of messagesState.byMessageId) {
@@ -116,28 +147,5 @@ export const syncCompressionBlocks = (
             allBlockIdMembership.set(messageId, new Set([blockId]))
             activeBlockIdMembership.set(messageId, new Set([blockId]))
         }
-    }
-
-    const nextActiveBlockIds = messagesState.activeBlockIds
-    let deactivatedCount = 0
-    let reactivatedCount = 0
-
-    for (const blockId of previousActiveBlockIds) {
-        if (!nextActiveBlockIds.has(blockId)) {
-            deactivatedCount++
-        }
-    }
-    for (const blockId of nextActiveBlockIds) {
-        if (!previousActiveBlockIds.has(blockId)) {
-            reactivatedCount++
-        }
-    }
-
-    if (missingOriginBlockIds.length > 0 || deactivatedCount > 0 || reactivatedCount > 0) {
-        logger.info("Synced compress block state", {
-            missingOriginCount: missingOriginBlockIds.length,
-            deactivatedCount,
-            reactivatedCount,
-        })
     }
 }

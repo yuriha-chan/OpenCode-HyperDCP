@@ -7621,6 +7621,26 @@ test("native expand_block publishes coverage and one edited version at forced le
     assert.equal(committed?.pendingEditBuffer, undefined)
     assert.equal(committed?.pendingExpandedMessageIds, undefined)
 
+    const projectionSource = [
+        { id: "msg_source_1", role: "user", content: [{ type: "text", text: "Original covered user" }] },
+        { id: "msg_source_3", role: "user", content: [{ type: "text", text: "Expanded covered user" }] },
+        { id: "msg_source_4", role: "assistant", content: [
+            { type: "reasoning", text: "Expanded covered reasoning" },
+            { type: "tool-call", id: "call_expanded_projection", name: "read", input: {} },
+        ] },
+        { role: "tool", content: [{ type: "tool-result", id: "call_expanded_projection", name: "read", result: { type: "text", value: "Expanded covered result" } }] },
+    ]
+    const checkProjection = async (host: typeof native) => {
+        const request = { sessionID: h.sessionID, messages: structuredClone(projectionSource), options: {} }
+        await host.projectContext(request)
+        assert.equal(request.messages.filter((message) => message.id?.startsWith("msg_dcp_block_")).length, 1)
+        assert.equal(request.messages.some((message) => projectionSource.some((source) => source.id !== undefined && source.id === message.id)), false)
+        assert.equal(request.messages[0]?.role, "user")
+        assert.match(JSON.stringify(request.messages), /Parser findings\. Expanded detail\./)
+        assert.doesNotMatch(JSON.stringify(request.messages), /Expanded covered|Original covered|call_expanded_projection/)
+    }
+    await checkProjection(native)
+
     const fresh = await createNativeHarness(t, {
         root: h.root,
         sessionID: h.sessionID,
@@ -7634,6 +7654,8 @@ test("native expand_block publishes coverage and one edited version at forced le
         await fresh.execute("fetch_summary_versions", { blockId: 1, version: 2 }),
         "Block #1 — Parser\nv2 (rewrite):\n\nParser findings. Expanded detail.",
     )
+    fresh.setContext(native.getContext().filter((message) => message.id !== committed?.compressMessageId))
+    await checkProjection(fresh)
 })
 
 test("native expand_block retries the same message and call without reapplying a differing endpoint, including restart", async (t) => {
@@ -9013,6 +9035,7 @@ test("v2 server commands stats output is queued display-only synthetic without a
     assert.match(call.text, /DCP Statistics/)
     assert.match(call.text, /All-time:/)
     assert.equal(call.metadata?.hyperdcp?.displayOnly, true)
+    assert.equal(call.description, call.text)
     assert.equal(call.resume, false)
     assert.equal(native.prompt.mock.callCount(), 0)
     assert.ok(native.context.mock.callCount() > 0)

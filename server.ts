@@ -3,6 +3,7 @@ import type { SessionContext } from "@opencode/plugin/promise/session"
 import type { ToolContext as NativeToolContext } from "@opencode/plugin/promise/tool"
 import server from "./index"
 import { buildPriorityMap } from "./lib/messages/priority"
+import { syncCompressionBlockMembership } from "./lib/messages/sync"
 import { prepareSkillLoad, recordSkillLoad, unloadSkill } from "./lib/skills"
 import { compressMessages, renderCompressMessageDescription } from "./lib/compress/message"
 import { compressRanges, renderCompressRangeDescription } from "./lib/compress/range"
@@ -228,6 +229,7 @@ const definition = {
             await session.synthetic({
                 sessionID,
                 text,
+                description: text,
                 metadata: { hyperdcp: { displayOnly: true } },
                 resume: false,
             })
@@ -288,6 +290,7 @@ const definition = {
                     messages,
                     config.manualMode.enabled,
                 )
+                syncCompressionBlockMembership(state, messages)
                 await syncSubagentExecutions(state, logger, v2SubagentObservations(nativeMessages))
                 const models = await model.list({ location })
                 state.modelContextLimit = models.data.find(
