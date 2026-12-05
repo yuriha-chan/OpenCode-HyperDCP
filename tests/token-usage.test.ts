@@ -6,7 +6,7 @@ import { wrapCompressedSummary } from "../lib/compress/state"
 import { createSessionState, type WithParts } from "../lib/state"
 import type { CompressionBlock } from "../lib/state"
 import { getCurrentTokenUsage } from "../lib/token-utils"
-import { normalizeNativeHistory } from "../lib/native-session"
+import { normalizeV2History } from "../lib/v2-session"
 
 test("v2 assistant usage connects all native counters to shared current usage", () => {
     const tokens = { input: 2400, output: 600, reasoning: 150, cache: { read: 300, write: 50 } }
@@ -14,14 +14,14 @@ test("v2 assistant usage connects all native counters to shared current usage", 
         { id: "usage_assistant", type: "assistant", tokens, content: [], time: { created: 4 } },
     ]
     const original = structuredClone(native)
-    const messages = normalizeNativeHistory(native, "usage_session")
+    const messages = normalizeV2History(native, "usage_session")
     assert.equal(getCurrentTokenUsage(createSessionState(), messages), 3500)
     assert.deepEqual(native, original)
 })
 
 test("v2 assistant usage preserves missing-usage and compaction selection policy", () => {
     const tokens = { input: 100, output: 20, reasoning: 5, cache: { read: 10, write: 2 } }
-    const messages = normalizeNativeHistory(
+    const messages = normalizeV2History(
         [
             { id: "usage_assistant", type: "assistant", tokens, content: [], time: { created: 4 } },
             { id: "usage_missing", type: "assistant", content: [], time: { created: 5 } },

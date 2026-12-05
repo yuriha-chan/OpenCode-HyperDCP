@@ -1,6 +1,6 @@
 import type { SessionRequest, SessionRequestMessage } from "@opencode/plugin/promise/session"
 import { planHousekeepingProjection } from "./housekeeping/history"
-import { isOwnedDisplayOnlyMetadata } from "./native-session"
+import { isOwnedDisplayOnlyMetadata } from "./v2-session"
 import {
     appendToTextPart,
     hasContent,

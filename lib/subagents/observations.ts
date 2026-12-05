@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util"
 import type { WithParts, SessionState } from "../state"
 import type { Logger } from "../logger"
 import { saveSessionStateStrict } from "../state/persistence"
-import type { NativeSessionMessage } from "../native-session"
+import type { V2SessionMessage } from "../v2-session"
 import { reconcileSubagentExecutions, type SubagentObservation } from "./protection"
 
 export async function syncSubagentExecutions(
@@ -115,7 +115,7 @@ export function v1SubagentObservations(messages: readonly WithParts[]): Subagent
 }
 
 export function v2SubagentObservations(
-    messages: readonly NativeSessionMessage[],
+    messages: readonly V2SessionMessage[],
 ): SubagentObservation[] {
     const observations: SubagentObservation[] = []
     for (const message of messages) {

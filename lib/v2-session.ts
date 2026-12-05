@@ -2,15 +2,15 @@ import { fileURLToPath } from "node:url"
 import type { Plugin } from "@opencode/plugin"
 import type { WithParts } from "./state"
 
-export type NativeSessionInfo = Awaited<ReturnType<Plugin.Context["session"]["get"]>>
-export type NativePermissionRule = NonNullable<NativeSessionInfo["permissions"]>[number]
-export type NativeSessionMessage = Awaited<ReturnType<Plugin.Context["session"]["context"]>>[number]
-type NativeUserMessage = Extract<NativeSessionMessage, { type: "user" }>
-type NativeAssistantMessage = Extract<NativeSessionMessage, { type: "assistant" }>
-type NativeCompactionMessage = Extract<NativeSessionMessage, { type: "compaction" }>
-export type NativeFileAttachment = NonNullable<NativeUserMessage["files"]>[number]
-export type NativeAssistantContent = NativeAssistantMessage["content"][number]
-export type NativeToolState = Extract<NativeAssistantContent, { type: "tool" }>["state"]
+export type V2SessionInfo = Awaited<ReturnType<Plugin.Context["session"]["get"]>>
+export type V2PermissionRule = NonNullable<V2SessionInfo["permissions"]>[number]
+export type V2SessionMessage = Awaited<ReturnType<Plugin.Context["session"]["context"]>>[number]
+type V2UserMessage = Extract<V2SessionMessage, { type: "user" }>
+type V2AssistantMessage = Extract<V2SessionMessage, { type: "assistant" }>
+type V2CompactionMessage = Extract<V2SessionMessage, { type: "compaction" }>
+export type V2FileAttachment = NonNullable<V2UserMessage["files"]>[number]
+export type V2AssistantContent = V2AssistantMessage["content"][number]
+export type V2ToolState = Extract<V2AssistantContent, { type: "tool" }>["state"]
 
 export function isOwnedDisplayOnlyMetadata(metadata: Record<string, unknown> | undefined): boolean {
     if (!metadata) return false
@@ -22,7 +22,7 @@ export function isOwnedDisplayOnlyMetadata(metadata: Record<string, unknown> | u
     )
 }
 
-export function isOwnedDisplayOnlyMessage(message: NativeSessionMessage): boolean {
+export function isOwnedDisplayOnlyMessage(message: V2SessionMessage): boolean {
     return message.type === "synthetic" && isOwnedDisplayOnlyMetadata(message.metadata)
 }
 
@@ -37,7 +37,7 @@ function partId(messageID: string, index: number): string {
 }
 
 function userInfo(
-    message: NativeUserMessage | Extract<NativeSessionMessage, { type: "synthetic" }>,
+    message: V2UserMessage | Extract<V2SessionMessage, { type: "synthetic" }>,
     sessionID: string,
 ): UserInfo {
     return {
@@ -54,7 +54,7 @@ function userInfo(
 }
 
 function assistantInfo(
-    message: NativeAssistantMessage | NativeCompactionMessage,
+    message: V2AssistantMessage | V2CompactionMessage,
     sessionID: string,
     created: number,
 ): AssistantInfo {
@@ -106,7 +106,7 @@ function errorText(error: unknown): string {
 }
 
 function toolState(
-    state: NativeToolState | undefined,
+    state: V2ToolState | undefined,
     start: number,
     end: number | undefined,
 ): CoreToolState {
@@ -151,7 +151,7 @@ function toolState(
     }
 }
 
-function assistantParts(message: NativeAssistantMessage, sessionID: string): CorePart[] {
+function assistantParts(message: V2AssistantMessage, sessionID: string): CorePart[] {
     const created = message.time?.created ?? 0
     return (message.content ?? []).flatMap((content, index): CorePart[] => {
         if (content.type === "text")
@@ -201,7 +201,7 @@ function assistantParts(message: NativeAssistantMessage, sessionID: string): Cor
     })
 }
 
-function attachmentLocation(file: NativeFileAttachment): string | undefined {
+function attachmentLocation(file: V2FileAttachment): string | undefined {
     if (file.source.type !== "uri") return undefined
     try {
         const url = new URL(file.source.uri)
@@ -214,7 +214,7 @@ function attachmentLocation(file: NativeFileAttachment): string | undefined {
 
 const IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"])
 
-function userAttachmentParts(message: NativeSessionMessage, sessionID: string): CorePart[] {
+function userAttachmentParts(message: V2SessionMessage, sessionID: string): CorePart[] {
     if (message.type !== "user") return []
     const seen = new Map<string, Set<string>>()
     return (message.files ?? []).flatMap((file, index): CorePart[] => {
@@ -281,8 +281,8 @@ function userAttachmentParts(message: NativeSessionMessage, sessionID: string): 
     })
 }
 
-export function normalizeNativeHistory(
-    messages: NativeSessionMessage[],
+export function normalizeV2History(
+    messages: V2SessionMessage[],
     sessionID: string,
 ): WithParts[] {
     return messages.flatMap((message): WithParts[] => {
@@ -335,9 +335,9 @@ export function normalizeNativeHistory(
     })
 }
 
-const NATIVE_TODO_STATUSES = new Set<unknown>(["pending", "in_progress", "completed", "cancelled"])
+const V2_TODO_STATUSES = new Set<unknown>(["pending", "in_progress", "completed", "cancelled"])
 
-function parseNativeTodos(value: unknown): Array<{ content: string; status: unknown }> {
+function parseV2Todos(value: unknown): Array<{ content: string; status: unknown }> {
     if (!Array.isArray(value)) return []
     return value.flatMap((item) => {
         if (!item || typeof item !== "object") return []
@@ -346,19 +346,19 @@ function parseNativeTodos(value: unknown): Array<{ content: string; status: unkn
         return [
             {
                 content: record.content,
-                status: NATIVE_TODO_STATUSES.has(record.status) ? record.status : "pending",
+                status: V2_TODO_STATUSES.has(record.status) ? record.status : "pending",
             },
         ]
     })
 }
 
-export function nativeSessionTodos(
-    messages: readonly NativeSessionMessage[],
+export function v2SessionTodos(
+    messages: readonly V2SessionMessage[],
     boundary?: string,
 ): unknown[] {
     const boundaryIndex = boundary ? messages.findIndex((message) => message.id === boundary) : -1
     const scoped = boundaryIndex === -1 ? messages : messages.slice(0, boundaryIndex)
-    let latest: NativeToolState | undefined
+    let latest: V2ToolState | undefined
     for (const message of scoped) {
         if (message.type !== "assistant") continue
         for (const content of message.content ?? []) {
@@ -369,5 +369,5 @@ export function nativeSessionTodos(
     const input = latest?.input
     const todos =
         input && typeof input === "object" ? (input as Record<string, unknown>).todos : undefined
-    return parseNativeTodos(todos)
+    return parseV2Todos(todos)
 }

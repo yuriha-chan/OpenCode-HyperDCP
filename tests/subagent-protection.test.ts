@@ -11,7 +11,7 @@ import { saveSessionStateStrict } from "../lib/state/persistence"
 import type { CompressionBlock, MessageIdState } from "../lib/state/types"
 import { v1SubagentObservations, v2SubagentObservations } from "../lib/subagents/observations"
 import { ordinaryMessage } from "./helpers/housekeeping"
-import type { NativeSessionMessage } from "../lib/native-session"
+import type { V2SessionMessage } from "../lib/v2-session"
 import {
     reconcileSubagentExecutions,
     renderProtectedSubagents,
@@ -242,7 +242,7 @@ test("v2 observations use terminal metadata and keep distinct delivered reports 
         terminal("r1", "R1 delivered"),
         call("resume", "c"),
         terminal("r2", "R2 delivered", "error"),
-    ] as NativeSessionMessage[]
+    ] as V2SessionMessage[]
     const original = structuredClone(history)
     const observations = v2SubagentObservations(history)
     const entries = reconcileSubagentExecutions([], observations)
@@ -270,7 +270,7 @@ test("unidentified task calls and ordinary synthetic text do not invent executio
             metadata: { source: "subagent", state: "completed" },
             time: { created: 1 },
         },
-    ] as NativeSessionMessage[]
+    ] as V2SessionMessage[]
     assert.deepEqual(reconcileSubagentExecutions([], v2SubagentObservations(native)), [])
 })
 

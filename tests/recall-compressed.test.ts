@@ -1,7 +1,7 @@
 import "./helpers/storage-env"
 import assert from "node:assert/strict"
 import test, { type TestContext } from "node:test"
-import { normalizeNativeHistory } from "../lib/native-session"
+import { normalizeV2History } from "../lib/v2-session"
 import {
     createHousekeepingHarness,
     ordinaryMessage,
@@ -29,7 +29,7 @@ test("v2 synthetic reports remain separate original sources for recall", async (
         },
     ]
     const original = structuredClone(native)
-    const messages = normalizeNativeHistory(native, sessionID)
+    const messages = normalizeV2History(native, sessionID)
     assert.deepEqual(
         messages.map((message) => message.info.id),
         native.map((message) => message.id),
@@ -71,7 +71,7 @@ for (const kind of ["inline", "uri"] as const) {
         ]
         const original = structuredClone(native)
         const h = await createHousekeepingHarness(t, {
-            messages: normalizeNativeHistory(native, `ses_attachment_${kind}`),
+            messages: normalizeV2History(native, `ses_attachment_${kind}`),
         })
         const result = await h.run("recall_compressed", { action: "get", messageId: "m0001" })
         assert.match(result, /Review the attached note\./)
@@ -117,7 +117,7 @@ for (const kind of ["uri", "inline"] as const) {
         ]
         const original = structuredClone(native)
         const h = await createHousekeepingHarness(t, {
-            messages: normalizeNativeHistory(native, `ses_directory_${kind}`),
+            messages: normalizeV2History(native, `ses_directory_${kind}`),
         })
         const result = await h.run("recall_compressed", { action: "get", messageId: "m0001" })
         assert.match(result, /Review this directory\./)
@@ -151,7 +151,7 @@ for (const mime of ["image/png", "application/pdf"]) {
             },
         ]
         const original = structuredClone(native)
-        const messages = normalizeNativeHistory(native, "ses_media")
+        const messages = normalizeV2History(native, "ses_media")
         const media = messages[0]!.parts.filter((part) => part.type === "file")
         assert.equal(media.length, 1)
         assert.equal(media[0]!.mime, mime)
@@ -182,7 +182,7 @@ test("v2 media history deduplicates only matching mentioned inline images", () =
         },
     ]
     const original = structuredClone(native)
-    const messages = normalizeNativeHistory(native, "ses_inline_media")
+    const messages = normalizeV2History(native, "ses_inline_media")
     const media = messages[0]!.parts.filter((part) => part.type === "file")
     assert.deepEqual(
         media.map((part) => part.url),
@@ -198,7 +198,7 @@ test("v2 media history deduplicates only matching mentioned inline images", () =
 })
 
 test("v2 empty synthetic text does not substitute its display description", () => {
-    const messages = normalizeNativeHistory(
+    const messages = normalizeV2History(
         [
             {
                 id: "msg_empty_report",

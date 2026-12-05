@@ -1,6 +1,6 @@
 import type { Plugin } from "@opencode/plugin"
 import type { SessionContext } from "@opencode/plugin/promise/session"
-import type { ToolContext as NativeToolContext } from "@opencode/plugin/promise/tool"
+import type { ToolContext as V2ToolContext } from "@opencode/plugin/promise/tool"
 import server from "./index"
 import { buildPriorityMap } from "./lib/messages/priority"
 import { syncCompressionBlockMembership } from "./lib/messages/sync"
@@ -86,15 +86,15 @@ import { notificationRpc } from "./lib/notification-rpc"
 import type { NotificationDelivery } from "./lib/ui/notification"
 import {
     isOwnedDisplayOnlyMessage,
-    nativeSessionTodos,
-    normalizeNativeHistory,
-    type NativePermissionRule,
-    type NativeSessionInfo,
-    type NativeSessionMessage,
-} from "./lib/native-session"
+    v2SessionTodos,
+    normalizeV2History,
+    type V2PermissionRule,
+    type V2SessionInfo,
+    type V2SessionMessage,
+} from "./lib/v2-session"
 
-function compressDisabledByNativeRules(rules: ReadonlyArray<NativePermissionRule>): boolean {
-    let match: NativePermissionRule | undefined
+function compressDisabledByV2Rules(rules: ReadonlyArray<V2PermissionRule>): boolean {
+    let match: V2PermissionRule | undefined
     for (let index = rules.length - 1; index >= 0; index -= 1) {
         const rule = rules[index]
         if (rule && wildcardMatch("compress", rule.action)) {
@@ -115,7 +115,7 @@ function appendSystemGuidance(system: SessionContext["system"], guidance: string
     system[index] = { ...last, text: `${last.text}\n\n${guidance}` }
 }
 
-function validateSessionInfo(info: NativeSessionInfo, sessionID: string): void {
+function validateSessionInfo(info: V2SessionInfo, sessionID: string): void {
     if (typeof info?.id === "string" && info.id !== sessionID)
         throw new Error(`Native session metadata identity mismatch for ${sessionID}.`)
 }
@@ -249,22 +249,22 @@ const definition = {
             }
             return state
         }
-        const loadNativeSession = async (sessionID: string, toolName?: string) => {
+        const loadV2Session = async (sessionID: string, toolName?: string) => {
             const info = await session.get({ sessionID })
             validateSessionInfo(info, sessionID)
             const isSubAgent = Boolean(info?.parentID)
             if (toolName && isSubAgent && !config.experimental.allowSubAgents)
                 throw new Error(`${toolName} is unavailable in subagent sessions.`)
-            const nativeMessages: NativeSessionMessage[] = await session.context({ sessionID })
-            const messages = normalizeNativeHistory(nativeMessages, sessionID)
-            return { info, isSubAgent, messages, nativeMessages }
+            const v2Messages: V2SessionMessage[] = await session.context({ sessionID })
+            const messages = normalizeV2History(v2Messages, sessionID)
+            return { info, isSubAgent, messages, v2Messages }
         }
         const refresh = async (
             state: SessionState,
             sessionID: string,
             toolName?: string,
         ): Promise<WithParts[]> => {
-            const { isSubAgent, messages } = await loadNativeSession(sessionID, toolName)
+            const { isSubAgent, messages } = await loadV2Session(sessionID, toolName)
             return reconcileSessionHistory(
                 { state, logger, config },
                 sessionID,
@@ -279,7 +279,7 @@ const definition = {
             }
             const state = stateFor(request.sessionID)
             await withSessionCoordinator(state, async () => {
-                const { info, isSubAgent, messages, nativeMessages } = await loadNativeSession(
+                const { info, isSubAgent, messages, v2Messages } = await loadV2Session(
                     request.sessionID,
                 )
                 await initializeSessionState(
@@ -291,7 +291,7 @@ const definition = {
                     config.manualMode.enabled,
                 )
                 syncCompressionBlockMembership(state, messages)
-                await syncSubagentExecutions(state, logger, v2SubagentObservations(nativeMessages))
+                await syncSubagentExecutions(state, logger, v2SubagentObservations(v2Messages))
                 const models = await model.list({ location })
                 state.modelContextLimit = models.data.find(
                     (candidate) =>
@@ -301,7 +301,7 @@ const definition = {
                 const agentInfo = await agent.get({ agentID: request.agent })
                 const rules = [...(agentInfo.data.permissions ?? []), ...(info.permissions ?? [])]
                 let effectivePermission = config.compress.permission
-                if (effectivePermission !== "deny" && compressDisabledByNativeRules(rules)) {
+                if (effectivePermission !== "deny" && compressDisabledByV2Rules(rules)) {
                     effectivePermission = "deny"
                 }
                 state.compressPermission = effectivePermission
@@ -319,7 +319,7 @@ const definition = {
                     (entry) => entry.sessionId === request.sessionID,
                 )
                 const ownedDisplayOnlyIds = new Set(
-                    nativeMessages.filter(isOwnedDisplayOnlyMessage).map((message) => message.id),
+                    v2Messages.filter(isOwnedDisplayOnlyMessage).map((message) => message.id),
                 )
                 prepareModelContext(request, history, ownedDisplayOnlyIds)
                 const memoAllowed = !(state.isSubAgent && !config.experimental.allowSubAgents)
@@ -377,15 +377,15 @@ const definition = {
         ): Promise<unknown[] | undefined> => {
             const info = await session.get({ sessionID })
             validateSessionInfo(info, sessionID)
-            const nativeMessages: NativeSessionMessage[] = await session.context({ sessionID })
-            return nativeSessionTodos(nativeMessages, info.revert?.messageID)
+            const v2Messages: V2SessionMessage[] = await session.context({ sessionID })
+            return v2SessionTodos(v2Messages, info.revert?.messageID)
         }
-        const identity = (toolContext: NativeToolContext) => ({
+        const identity = (toolContext: V2ToolContext) => ({
             sessionID: toolContext.sessionID,
             messageID: toolContext.messageID,
             callID: toolContext.id,
         })
-        const assertPermission = (action: string, toolContext: NativeToolContext): Promise<void> =>
+        const assertPermission = (action: string, toolContext: V2ToolContext): Promise<void> =>
             permission.assert({
                 sessionID: toolContext.sessionID,
                 agent: toolContext.agent,
@@ -463,12 +463,12 @@ const definition = {
                             const {
                                 info,
                                 isSubAgent,
-                                messages: nativeMessages,
-                            } = await loadNativeSession(sessionID)
+                                messages: v2Messages,
+                            } = await loadV2Session(sessionID)
                             const messages = await reconcileSessionHistory(
                                 { state, logger, config },
                                 sessionID,
-                                nativeMessages,
+                                v2Messages,
                                 async () => isSubAgent,
                             )
                             let rules = [...(info.permissions ?? [])]
@@ -479,7 +479,7 @@ const definition = {
                             let effectivePermission = config.compress.permission
                             if (
                                 effectivePermission !== "deny" &&
-                                compressDisabledByNativeRules(rules)
+                                compressDisabledByV2Rules(rules)
                             ) {
                                 effectivePermission = "deny"
                             }
@@ -589,7 +589,7 @@ const definition = {
                     const context: CompressionOperationContext = {
                         ...operationContext(toolContext.sessionID, "compress"),
                         fetchMessages: async (sessionID) =>
-                            normalizeNativeHistory(await session.context({ sessionID }), sessionID),
+                            normalizeV2History(await session.context({ sessionID }), sessionID),
                         reportCompressionStart: (title) => toolContext.progress({ title }),
                     }
                     const content = messageMode
@@ -658,7 +658,7 @@ const definition = {
                         identity(toolContext),
                         input as { force?: boolean },
                         async (sessionID, transaction) => {
-                            const messages = normalizeNativeHistory(
+                            const messages = normalizeV2History(
                                 await session.context({ sessionID }),
                                 sessionID,
                             )
