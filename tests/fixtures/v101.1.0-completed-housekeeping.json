@@ -1,0 +1,511 @@
+{
+  "schema": "hyperdcp-released-housekeeping-fixture",
+  "release": {
+    "version": "v101.1.0",
+    "gitHead": "1829226fbb52b52dff1e91351a3169d8b1651cf9"
+  },
+  "scenario": "completed",
+  "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+  "capture": {
+    "root": {
+      "filename": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f.json",
+      "base64": "ewogICJwcnVuZSI6IHsKICAgICJ0b29scyI6IHt9LAogICAgIm1lc3NhZ2VzIjogewogICAgICAiYnlNZXNzYWdlSWQiOiB7fSwKICAgICAgImJsb2Nrc0J5SWQiOiB7fSwKICAgICAgImFjdGl2ZUJsb2NrSWRzIjogW10sCiAgICAgICJhY3RpdmVCeUFuY2hvck1lc3NhZ2VJZCI6IHt9LAogICAgICAibmV4dEJsb2NrSWQiOiAxLAogICAgICAibmV4dFJ1bklkIjogMSwKICAgICAgImxhc3RTZWVuVXNlck1lc3NhZ2VJZCI6ICJzb3VyY2UtMyIsCiAgICAgICJhY3RpdmVNZXNzYWdlSWRzIjogWwogICAgICAgICJzb3VyY2UtMSIsCiAgICAgICAgInNvdXJjZS0yIiwKICAgICAgICAic291cmNlLTMiLAogICAgICAgICJzb3VyY2UtNCIKICAgICAgXQogICAgfQogIH0sCiAgIm51ZGdlcyI6IHsKICAgICJjb250ZXh0TGltaXRBbmNob3JzIjogW10sCiAgICAidHVybk51ZGdlQW5jaG9ycyI6IFtdLAogICAgIml0ZXJhdGlvbk51ZGdlQW5jaG9ycyI6IFtdCiAgfSwKICAicHJvdGVjdGVkUmVmcyI6IFtdLAogICJsb2FkZWRTa2lsbHMiOiBbXSwKICAicHJvdGVjdGVkU2tpbGxzIjogW10sCiAgIm1lbW8iOiBbCiAgICAiQWxwaGEiLAogICAgIkJldGEiCiAgXSwKICAiYXV0b3RvZ2dsZSI6IGZhbHNlLAogICJyZXZpc2lvbiI6IDYsCiAgImNvbnRlbnRSZXZpc2lvbiI6IDMsCiAgIm1lc3NhZ2VJZHMiOiB7CiAgICAiYnlSYXdJZCI6IHsKICAgICAgInNvdXJjZS0xIjogIm0wMDAxIiwKICAgICAgInNvdXJjZS0yIjogIm0wMDAyIiwKICAgICAgInNvdXJjZS0zIjogIm0wMDAzIiwKICAgICAgInNvdXJjZS00IjogIm0wMDA0IgogICAgfSwKICAgICJuZXh0UmVmIjogNQogIH0sCiAgInN0YXRzIjogewogICAgInBydW5lVG9rZW5Db3VudGVyIjogMCwKICAgICJ0b3RhbFBydW5lVG9rZW5zIjogMAogIH0sCiAgImxhc3RVcGRhdGVkIjogIjIwMjYtMTItMDZUMDg6MTU6MzYuODQ1WiIsCiAgImhvdXNla2VlcGluZyI6IG51bGwsCiAgImhvdXNla2VlcGluZ0hpc3RvcnkiOiBbCiAgICB7CiAgICAgICJpZCI6ICJzZXNfODhiMmVmYmEtMTcwMS00MDEwLWIyNTEtN2E1ZjFmNWIxYTlmOnRvb2wtbWVzc2FnZS1jYWxsLTE6Y2FsbC0xIiwKICAgICAgInNlc3Npb25JZCI6ICJzZXNfODhiMmVmYmEtMTcwMS00MDEwLWIyNTEtN2E1ZjFmNWIxYTlmIiwKICAgICAgImVudHJ5TWVzc2FnZUlkIjogInRvb2wtbWVzc2FnZS1jYWxsLTEiLAogICAgICAiZW50cnlQYXJ0SWQiOiAicGFydC1jYWxsLTEiLAogICAgICAiZW50cnlDYWxsSWQiOiAiY2FsbC0xIiwKICAgICAgImVudHJ5Q3JlYXRlZEF0IjogMSwKICAgICAgInNvdXJjZVBhcnRzIjogWwogICAgICAgIHsKICAgICAgICAgICJtZXNzYWdlSWQiOiAic291cmNlLTEiLAogICAgICAgICAgInBhcnRJZCI6ICJzb3VyY2UtMS10ZXh0IgogICAgICAgIH0sCiAgICAgICAgewogICAgICAgICAgIm1lc3NhZ2VJZCI6ICJzb3VyY2UtMiIsCiAgICAgICAgICAicGFydElkIjogInNvdXJjZS0yLXRleHQiCiAgICAgICAgfSwKICAgICAgICB7CiAgICAgICAgICAibWVzc2FnZUlkIjogInNvdXJjZS0zIiwKICAgICAgICAgICJwYXJ0SWQiOiAic291cmNlLTMtdGV4dCIKICAgICAgICB9LAogICAgICAgIHsKICAgICAgICAgICJtZXNzYWdlSWQiOiAic291cmNlLTQiLAogICAgICAgICAgInBhcnRJZCI6ICJzb3VyY2UtNC10ZXh0IgogICAgICAgIH0KICAgICAgXSwKICAgICAgImJhc2VSZXZpc2lvbiI6IDIsCiAgICAgICJiYXNlUmVmIjogewogICAgICAgICJraW5kIjogInNuYXBzaG90IiwKICAgICAgICAic25hcHNob3RJZCI6ICI0NjAyOWExZC02MmY2LTQ5MzEtODJkMS00MTg0NmY1NThjM2QiCiAgICAgIH0sCiAgICAgICJkcmFmdFJlZiI6IHsKICAgICAgICAia2luZCI6ICJkZWx0YSIsCiAgICAgICAgInNuYXBzaG90SWQiOiAiYmRhYmIxZTQtMmZmZS00ZTA1LWIyNjYtMWNkN2JmMTZjNzQ1IiwKICAgICAgICAiYmFzZVNuYXBzaG90SWQiOiAiNDYwMjlhMWQtNjJmNi00OTMxLTgyZDEtNDE4NDZmNTU4YzNkIgogICAgICB9LAogICAgICAib3BlcmF0aW9ucyI6IHsKICAgICAgICAiYWxwaGEtbWVzc2FnZVx1MDAwMGFscGhhLWNhbGwiOiAiTWVtbyBlZGl0ZWQgKDUgcmVuZGVyZWQgY2hhcmFjdGVycykuIiwKICAgICAgICAiYmV0YS1tZXNzYWdlXHUwMDAwYmV0YS1jYWxsIjogIk1lbW8gZWRpdGVkICgxMCByZW5kZXJlZCBjaGFyYWN0ZXJzKS4iCiAgICAgIH0sCiAgICAgICJvcGVyYXRpb25SZXN1bHRzIjogewogICAgICAgICJhbHBoYS1tZXNzYWdlXHUwMDAwYWxwaGEtY2FsbCI6IHsKICAgICAgICAgICJyZXN1bHQiOiAiTWVtbyBlZGl0ZWQgKDUgcmVuZGVyZWQgY2hhcmFjdGVycykuIgogICAgICAgIH0sCiAgICAgICAgImJldGEtbWVzc2FnZVx1MDAwMGJldGEtY2FsbCI6IHsKICAgICAgICAgICJyZXN1bHQiOiAiTWVtbyBlZGl0ZWQgKDEwIHJlbmRlcmVkIGNoYXJhY3RlcnMpLiIKICAgICAgICB9CiAgICAgIH0sCiAgICAgICJvcGVyYXRpb25SZWNvcmRzIjogWwogICAgICAgIHsKICAgICAgICAgICJjYWxsSWQiOiAiYWxwaGEtY2FsbCIsCiAgICAgICAgICAibWVzc2FnZUlkIjogImFscGhhLW1lc3NhZ2UiLAogICAgICAgICAgInBhcnRJZCI6ICJwYXJ0LWFscGhhLWNhbGwiLAogICAgICAgICAgInRvb2wiOiAiZWRpdF9tZW1vIiwKICAgICAgICAgICJpbnB1dCI6IHsKICAgICAgICAgICAgImFjdGlvbiI6ICJhcHBlbmQiLAogICAgICAgICAgICAidGV4dEl0ZW1zIjogWwogICAgICAgICAgICAgICJBbHBoYSIKICAgICAgICAgICAgXQogICAgICAgICAgfSwKICAgICAgICAgICJyZXN1bHQiOiAiTWVtbyBlZGl0ZWQgKDUgcmVuZGVyZWQgY2hhcmFjdGVycykuIgogICAgICAgIH0sCiAgICAgICAgewogICAgICAgICAgImNhbGxJZCI6ICJiZXRhLWNhbGwiLAogICAgICAgICAgIm1lc3NhZ2VJZCI6ICJiZXRhLW1lc3NhZ2UiLAogICAgICAgICAgInBhcnRJZCI6ICJwYXJ0LWJldGEtY2FsbCIsCiAgICAgICAgICAidG9vbCI6ICJlZGl0X21lbW8iLAogICAgICAgICAgImlucHV0IjogewogICAgICAgICAgICAiYWN0aW9uIjogImFwcGVuZCIsCiAgICAgICAgICAgICJ0ZXh0SXRlbXMiOiBbCiAgICAgICAgICAgICAgIkJldGEiCiAgICAgICAgICAgIF0KICAgICAgICAgIH0sCiAgICAgICAgICAicmVzdWx0IjogIk1lbW8gZWRpdGVkICgxMCByZW5kZXJlZCBjaGFyYWN0ZXJzKS4iCiAgICAgICAgfQogICAgICBdLAogICAgICAiZW50cnlHdWlkYW5jZSI6ICJIT1VTRUtFRVBJTkcgRU5UUllcblxuQ29udGV4dCBtYWludGVuYW5jZSBpcyBhIHN0YWdlZCB0cmFuc2FjdGlvbi4gVXNlIG9ubHkgaG91c2VrZWVwaW5nIHRvb2xzIGFuZCBleHBsaWNpdGx5IGFsbG93ZWQgdG9vbHMgdW50aWwgbGVhdmVfaG91c2VrZWVwaW5nIHN1Y2NlZWRzLlxuXG5TdW1tYXJ5IHdyaXRpbmcgcnVsZXNcbi0gTWFrZSB0aGUgcmV1c2FibGUga25vd2xlZGdlIGNsYWltIHN0YW5kIG91dCBhcyBhIGRlc2NyaXB0aXZlIGhlYWRpbmcuIFB1dCBpdHMgZXhwbGFuYXRpb24gYmVsb3cgYW5kIHN1cHBvcnRpbmcgcHJvdmVuYW5jZSBzZXBhcmF0ZWx5LCBzbyBsYXRlciByZWFkZXJzIGNhbiBmaW5kIHRoZSBrbm93bGVkZ2Ugd2l0aG91dCBwYXJzaW5nIGl0cyBldmlkZW5jZS4gQ29tcGxldGlvbiByZXBvcnRzLCB0aWNrZXQgY2xvc3VyZXMsIGNvbW1pdCByZWNvcmRzLCBhbmQgcGFzc2luZy1jaGVjayBsaXN0cyBhcmUgbm90IHJldXNhYmxlIGtub3dsZWRnZSBieSB0aGVtc2VsdmVzLlxuLSBXcml0ZSByZXVzYWJsZSBrbm93bGVkZ2UgY2xhaW1zIGFib3V0IGRlY2lzaW9ucyBhbmQgcmF0aW9uYWxlLCB1c2VyIGhpbnRzIGFuZCB2ZXJkaWN0cywgaW50ZW5kZWQgZGVzaWduLCBkaXNjb3ZlcmllcywgY29uc3RyYWludHMsIGFuZCB3b3JrYXJvdW5kcy5cbi0gRGlzdGluZ3Vpc2ggZXN0YWJsaXNoZWQgZmluZGluZ3MgZnJvbSBoeXBvdGhlc2VzIGFuZCB1bnJlc29sdmVkIHF1ZXN0aW9uczsgYWRkIGJyaWVmIHByb3ZlbmFuY2Ugd2hlcmUgdXNlZnVsLCBzdWNoIGFzIGEgdXNlcidzIHZlcmRpY3QsIHRlc3QgcmVzdWx0LCBleHRlcm5hbCBkb2N1bWVudCwgb3IgZGVidWcgY29kZS5cbi0gT3JnYW5pemUgc3VtbWFyaWVzIGFuZCBlZGl0cyBieSBzdWJqZWN0IGZvciBlYXN5IHJldHJpZXZhbCB3ZWxsIGludG8gbGF0ZXIgcmVhc29uaW5nLCB3aXRoIG1pbmltYWwgYXR0ZW50aW9uLCB0byBzdXBwb3J0IHByb2JsZW0tc29sdmluZyBhbmQgcHJldmVudCByZXBlYXRlZCBtaXN0YWtlcy5cbi0gQ29udmVydCBhdHRlbXB0cyBhbmQgY2hlY2tzIGludG8gcmV1c2FibGUgY29uY2x1c2lvbnMgcmF0aGVyIHRoYW4gcmF3IGV2ZW50IGxvZ3Mgb3IgYWN0aW9uIGNoZWNrbGlzdHMuXG4tIFByZXNlcnZlIGVzc2VudGlhbCB0ZWNobmljYWwgZGV0YWlscyBhbmQgdXNlciBpbnRlbnQgZmFpdGhmdWxseS4gUHJlZmVyIGRpcmVjdCBxdW90ZXMgZm9yIHNob3J0IHVzZXIgaW5zdHJ1Y3Rpb25zLlxuXG5TdW1tYXJ5IGV4YW1wbGVzIChpbGx1c3RyYXRpdmUpXG5Hb29kIGV4YW1wbGU6XG4jIyBDb25maWd1cmF0aW9uIGZpbGUgaXMgbG9hZGVkIGF0IHN0YXJ0dXBcbkVkaXRpbmcgdGhlIGZpbGUgZG9lcyBub3QgY2hhbmdlIHRoZSBydW5uaW5nIGNsaWVudCdzIGNvbmZpZ3VyYXRpb24gKGUuZy4gdGltZW91dCkuIE5lZWQgdG8gcmVzdGFydCB0aGUgY2xpZW50IGFmdGVyIGVkaXRzLlxuKGxvYWRlci5jcHAsIGRvY3MvY29uZmlndXJhdGlvbjsgdGhlIGRlc2lnbiBpcyBpbnRlbnRpb25hbCBwZXIgbTAwMzIgXCJzdGFydHVwLW9ubHkgbG9hZGluZyBzaG91bGQgYmUgcHJlc2VydmVkXCIpXG5cbkJhZCBleGFtcGxlIOKAlCBpdCBwcmV0ZW5kcyB0byBiZSBlcGlzdGVtaWMga25vd2xlZGdlLCBidXQgaXMgbm90IHJldXNhYmxlIGluIGxhdGVyIGNvbnRleHQ6XG4jIyBUaGUgSXNzdWUgVGlja2V0ICM0NTUgaXMgZmluaXNoZWQgaW4gY29tbWl0IGU0ZjgzMjE2NDNcbiM0NTUgXCJ0aW1lb3V0IGNvbmZpZ3VyYXRpb24gaW50ZXJmYWNlIHNob3VsZCBzaG93IHJlc3RhcnQgcHJvbXB0IGRpYWxvZ3VlXCIgaXMgZHVseSBpbXBsZW1lbnRlZCBhbmQgY2xvc2VkLiBUZXN0IHBhc3NlZCAyMDEvMjAxLCBsaW50ICYgdHlwZWNoZWNrIG5vIGVycm9yLlxuXG5NZW1vIG1haW50ZW5hbmNlXG5SZXRhaW4gdXNlZnVsIGV4aXN0aW5nIGVudHJpZXM7IHJlbW92ZSBvciBjbGVhciBvbmx5IGNvbnRlbnQgdGhhdCBpcyBzdXBlcnNlZGVkLCByZWR1bmRhbnQsIG9yIG5vIGxvbmdlciBhcHBsaWNhYmxlLiBLZWVwIGluZGVwZW5kZW50IG9ic2VydmF0aW9ucyBpbiBzZXBhcmF0ZSB0b3BpYyBhbmQgdGV4dEl0ZW1zIGFuZCBiYXRjaCByZWxhdGVkIGFkZGl0aW9ucyBpbiBvbmUgYXBwZW5kIGNhbGwuIFN1cHBseSB0b3BpY3MgYXMgc3RydWN0dXJlZCBvYmplY3RzIHVzaW5nIHRvcGljVGl0bGUsIHRleHRJdGVtcywgYW5kIG5lc3RlZCB0b3BpY3MuIEVhY2ggdGV4dEl0ZW1zIGVudHJ5IGlzIGEgcGxhaW4tdGV4dCBzdHJpbmc7IGVtYmVkZGVkIG5ld2xpbmVzIHNwbGl0IGl0IGludG8gc2VwYXJhdGUgaXRlbXMuIFVzZSBwYXJhbGxlbCBjYWxscyB0byByZW1vdmUgbXVsdGlwbGUgc2VsZWN0ZWQgaXRlbXMgLyBhcHBlbmQgbXVsdGlwbGUgdG9waWNzLlxuXG5NQUlOVEVOQU5DRSBXT1JLRkxPV1xuMS4gSWYgYXBwbGljYWJsZSwgdXNlIGVkaXRfbWVtbyB0byBwcmVzZXJ2ZSBkdXJhYmxlIHByb2NlZHVyYWwgY29uc3RyYWludHMsIHVzZXIgcHJlZmVyZW5jZXMsIGFuZCB3b3JraW5nIGNvbW1hbmRzIChpbmNsdWRpbmcgZXhhY3QgZmxhZ3MsIGFyZ3VtZW50cywgYW5kIGNvbW1hbmQgb3JkZXIpLiBLZWVwIHJldXNhYmxlIHByb2NlZHVyZXMgaW4gdGhlIG1lbW8gYW5kIHRhc2stc3BlY2lmaWMgZmluZGluZ3MgaW4gc3VtbWFyaWVzLiBVc2UgcmVhZF9tZW1vIG9ubHkgd2hlbiB1bnN1cmUgb2YgdGhlIG1lbW8ncyBjdXJyZW50IHN0YXRlLCBhbmQgZmV0Y2hfc3VtbWFyeV92ZXJzaW9ucyBvbmx5IHdoZW4geW91IG5lZWQgZXhpc3Rpbmcgc3VtbWFyeSB0ZXh0IG9yIHZlcnNpb24gaGlzdG9yeS4gRHJhZnQgaW5zcGVjdGlvbiBpcyBub3QgcmVxdWlyZWQuXG4yLiBSZXZpZXcgdGhlIHVuY292ZXJlZCByYW5nZXMsIGFjdGl2ZSBibG9ja3MsIGFuZCBtZXNzYWdlIHByaW9yaXRpZXMgYmVsb3cuIFN0YXJ0IHdpdGggb2xkZXIsIHJlc29sdmVkIGhpc3RvcnkgYW5kIGJhdGNoIGFzIG11Y2ggc2FmZWx5IGNsb3NlZCwgc3RhbGUgbWF0ZXJpYWwgYXMgcG9zc2libGUgaW4gb25lIHBhc3MuIFRoZXNlIGxpc3RzIGRlc2NyaWJlIGF2YWlsYWJpbGl0eSwgbm90IGEgcmVjb21tZW5kYXRpb24gdG8gY29tcHJlc3MgZXZlcnl0aGluZzogbGlzdGVkIG1lc3NhZ2VzIGFyZSBub3QgYXV0b21hdGljYWxseSBzYWZlIHRvIGNvbXByZXNzLiBLZWVwIGFjdGl2ZSB3b3JrLCB1bnJlc29sdmVkIHF1ZXN0aW9ucywgYW5kIGV4YWN0IHNvdXJjZSBtYXRlcmlhbCBuZWVkZWQgZm9yIHRoZSBuZXh0IHN0ZXBzIHVuY29tcHJlc3NlZC4gUmVzcGVjdCBwcm90ZWN0ZWQgc291cmNlcy5cbjMuIFNlcGFyYXRlIGluZGVwZW5kZW50IHRvcGljcyBpbnRvIGRpc3RpbmN0IGJsb2Nrcy4gSWYgYSByYW5nZSBjb250aW51ZXMgYW4gZXhpc3RpbmcgYmxvY2sncyB0b3BpYywgdXNlIGV4cGFuZF9ibG9jayB3aXRoIGVkaXRfc3VtbWFyeSBvciBhcHBlbmRfc3VtbWFyeSBpbnN0ZWFkIG9mIGNyZWF0aW5nIGFuIG92ZXJsYXBwaW5nIGJsb2NrLiBVc2UgY29tcHJlc3MgZm9yIG5ldyBibG9ja3M7IGluIG1lc3NhZ2UgbW9kZSwgYmF0Y2ggaW5kaXZpZHVhbCBtZXNzYWdlIHN1bW1hcmllcy5cbjQuIENvbXByZXNzaW9uLCBtZW1vIGVkaXRzLCBzdW1tYXJ5IHJld3JpdGVzLCB2ZXJzaW9uIGNoYW5nZXMsIGV4cGFuc2lvbnMsIGFuZCBzdW1tYXJ5IGVkaXRzIHJlbWFpbiBzdGFnZWQgdW50aWwgbGVhdmVfaG91c2VrZWVwaW5nIHN1Y2NlZWRzLiBLZWVwIGV4aXN0aW5nIG9yZGluYXJ5IG1lc3NhZ2UgcmVmZXJlbmNlcyBzdGFibGUgYW5kIGRvIG5vdCB0YXJnZXQgaG91c2VrZWVwaW5nIGludGVyYWN0aW9ucy4gQW4gZW1wdHkgcmFuZ2UgbGlzdCBtZWFucyBubyB1bmNvdmVyZWQgY29udmVyc2F0aW9uIGlzIGF2YWlsYWJsZTsgbWVtbyBhbmQgZXhpc3Rpbmctc3VtbWFyeSBtYWludGVuYW5jZSBjYW4gc3RpbGwgYmUgdXNlZnVsLlxuNS4gUHJlc2VydmUgYW55IGVzc2VudGlhbCBmaW5kaW5ncyBvYnRhaW5lZCBkdXJpbmcgaG91c2VrZWVwaW5nIGluIHRoZSBtZW1vIG9yIHN1bW1hcmllcyBiZWZvcmUgbGVhdmluZy4gQWZ0ZXIgc3VjY2Vzc2Z1bCBsZWF2ZSwgaG91c2VrZWVwaW5nJ3MgaW50ZXJpb3IgaW50ZXJhY3Rpb25zLCBpbmNsdWRpbmcgcmVhc29uaW5nIGFuZCByZWNhbGwgcmVzdWx0cywgYXJlIGhpZGRlbiBmcm9tIHN1YnNlcXVlbnQgbW9kZWwgY29udGV4dC4gVGhlIGVudHJ5IGJvdW5kYXJ5IGFuZCBsZWF2ZSByZWNlaXB0IHJlbWFpbjsgZW50ZXJpbmcgaG91c2VrZWVwaW5nIGFnYWluIGRvZXMgbm90IHJldmVhbCBlYXJsaWVyIGhpZGRlbiB3b3JrLlxuNi4gRmluaXNoIHRoZSBlbnRpcmUgbWFpbnRlbmFuY2UgcGFzcyBiZWZvcmUgbGVhdmluZy4gVXBkYXRpbmcgdGhlIG1lbW8gaXMgb25seSBvbmUgc3RlcDogY29udGludWUgd2l0aCBwbGFubmVkIGNvbXByZXNzaW9uIGFuZCBjb21wbGV0ZSBldmVyeSBpbnRlbmRlZCBzdW1tYXJ5IGVkaXQgYWNyb3NzIGFsbCBhZmZlY3RlZCBibG9ja3MuIERvIG5vdCBsZWF2ZSBhZnRlciB0aGUgbWVtbyBlZGl0LCB0aGUgZmlyc3QgY29tcHJlc3Npb24sIG9yIG9uZSBibG9jaydzIGVkaXQgd2hpbGUgZnVydGhlciB3b3JrIHJlbWFpbnMuIENhbGwgbGVhdmVfaG91c2VrZWVwaW5nIG9uY2UgdG8gcHVibGlzaCBhbGwgY2hhbmdlcyB0b2dldGhlci5cblxuVGhlIG5hdGl2ZSBza2lsbCB0b29sIGFuZCB1bmxvYWRfc2tpbGwgYXJlIGFsbG93ZWQuIExvYWRlZCBzdGF0dXMgY2hhbmdlcyBpbW1lZGlhdGVseTsgcHJvdGVjdGVkIHNraWxsIGluamVjdGlvbnMgY2hhbmdlIG9ubHkgd2hlbiBsZWF2ZV9ob3VzZWtlZXBpbmcgc3VjY2VlZHMuIFJldmlldyB0aGUgbG9hZGVkIHNraWxsIGxpc3QgYW5kIHVubG9hZCBza2lsbHMgbm8gbG9uZ2VyIG5lZWRlZCBiZWZvcmUgbGVhdmluZy4gTG9hZGluZyBvciB1bmxvYWRpbmcgc2tpbGxzIGFsb25lIGRvZXMgbm90IHNhdGlzZnkgdGhlIGxlYXZlIGd1YXJkLlxuXG5GaWxlc3lzdGVtLCBzaGVsbCwgZGVsZWdhdGlvbiwgYW5kIHVucmVsYXRlZCB0b29scyBhcmUgYmxvY2tlZCB1bmxlc3MgdGhlaXIgZXhhY3QgdG9vbCBuYW1lIGlzIGNvbmZpZ3VyZWQgaW4gaG91c2VrZWVwaW5nLmFsbG93ZWRUb29scy4gSG9zdCBwZXJtaXNzaW9ucyBzdGlsbCBhcHBseS5cblxuT25seSBhZnRlciB0aGUgZnVsbCBtYWludGVuYW5jZSBwYXNzIGlzIGNvbXBsZXRlLCBjYWxsIGxlYXZlX2hvdXNla2VlcGluZyB0byB2YWxpZGF0ZSBhbmQgcHVibGlzaCB0aGUgY29tcGxldGUgZHJhZnQuIERvIG5vdCBlbnRlciByZWN1cnNpdmVseS4gSWYgbGVhdmUgZmFpbHMsIHJlcGFpciB0aGUgZHJhZnQgYW5kIHJldHJ5OyBvcmRpbmFyeSB3b3JrIHJlc3VtZXMgb25seSBhZnRlciBzdWNjZXNzZnVsIGxlYXZlLlxuXG5Db21wcmVzc2VkIGJsb2NrIGNvbnRleHQ6XG4tIEFjdGl2ZSBjb21wcmVzc2VkIGJsb2NrcyBpbiB0aGlzIHNlc3Npb246IDAgKG5vbmUpXG5cbkxvYWRlZCBza2lsbHM6IG5vbmUuXG5VbmxvYWQgc2tpbGxzIG5vIGxvbmdlciBuZWVkZWQuXG5cblVOQ09WRVJFRCBNRVNTQUdFIFJBTkdFUyAobm90IGluIGFueSBhY3RpdmUgY29tcHJlc3Npb24gYmxvY2spOlxuLSBtMDAwMSDihpIgbTAwMDQ6IDQgbWVzc2FnZXMsIDI0IHRva2Vuc1xuXG5UaGVzZSBtZXNzYWdlcyBhcmUgYWxyZWFkeSBpbiB5b3VyIGNvbnRleHQ7IGRvIG5vdCByZWNhbGwgdGhlbS5cblxuRWxpZ2libGUgbWVzc2FnZXM6IDQ7IGVzdGltYXRlZCB0b2tlbnM6IDI0LlxuXG5Vc2UgY29tcHJlc3MsIGVkaXRfbWVtbywgZWRpdF9zdW1tYXJ5LCBhcHBlbmRfc3VtbWFyeSwgcmV3cml0ZV9zdW1tYXJ5LCB0b2dnbGVfc3VtbWFyeV92ZXJzaW9uLCBhbmQgZXhwYW5kX2Jsb2NrIHRvIHN0YWdlIGNoYW5nZXMuIENvbXBsZXRlIGFsbCBpbnRlbmRlZCBtZW1vLCBjb21wcmVzc2lvbiwgYW5kIHN1bW1hcnkgd29yayBhY3Jvc3MgZXZlcnkgYWZmZWN0ZWQgYmxvY2sgYmVmb3JlIGNhbGxpbmcgbGVhdmVfaG91c2VrZWVwaW5nIG9uY2UgdG8gcHVibGlzaCB0aGUgYWNjdW11bGF0ZWQgZHJhZnQuIiwKICAgICAgIm9wZXJhdGlvbk9yZGVyIjogWwogICAgICAgICJhbHBoYS1tZXNzYWdlXHUwMDAwYWxwaGEtY2FsbCIsCiAgICAgICAgImJldGEtbWVzc2FnZVx1MDAwMGJldGEtY2FsbCIKICAgICAgXSwKICAgICAgIm9wZXJhdGlvbkRyYWZ0UmVmcyI6IHsKICAgICAgICAiYWxwaGEtbWVzc2FnZVx1MDAwMGFscGhhLWNhbGwiOiB7CiAgICAgICAgICAia2luZCI6ICJkZWx0YSIsCiAgICAgICAgICAic25hcHNob3RJZCI6ICIxNGI4MDg3My00ZDEwLTRhMGEtOGRhYi0zZGE3ODdkOTlmMGMiLAogICAgICAgICAgImJhc2VTbmFwc2hvdElkIjogIjQ2MDI5YTFkLTYyZjYtNDkzMS04MmQxLTQxODQ2ZjU1OGMzZCIKICAgICAgICB9LAogICAgICAgICJiZXRhLW1lc3NhZ2VcdTAwMDBiZXRhLWNhbGwiOiB7CiAgICAgICAgICAia2luZCI6ICJkZWx0YSIsCiAgICAgICAgICAic25hcHNob3RJZCI6ICI1YzU3N2NjNC01NDM4LTRhYzAtODlmNS1lNGQ3YzM0YWYzODMiLAogICAgICAgICAgImJhc2VTbmFwc2hvdElkIjogIjQ2MDI5YTFkLTYyZjYtNDkzMS04MmQxLTQxODQ2ZjU1OGMzZCIKICAgICAgICB9CiAgICAgIH0sCiAgICAgICJjb21wbGV0ZWQiOiB7CiAgICAgICAgImxlYXZlTWVzc2FnZUlkIjogInRvb2wtbWVzc2FnZS1jYWxsLTIiLAogICAgICAgICJsZWF2ZVBhcnRJZCI6ICJwYXJ0LWNhbGwtMiIsCiAgICAgICAgImxlYXZlQ2FsbElkIjogImNhbGwtMiIsCiAgICAgICAgInJlY2VpcHQiOiAiSG91c2VrZWVwaW5nIGNvbXBsZXRlOiBjb21taXR0ZWQgbm8gYmxvY2tzOyBtZW1vIHVwZGF0ZWQuXG5cbkhvdXNla2VlcGluZyBtZXNzYWdlcywgaW5jbHVkaW5nIHRvb2wgY2FsbHMgYW5kIHJlc3VsdHMsIGFyZSBvbWl0dGVkIGZyb20gdGhlIG1vZGVs4oCZcyBjb250ZXh0LiBNaXNzaW5nIHRvb2wtY2FsbCBoaXN0b3J5IGRvZXMgbm90IGluZGljYXRlIHRoYXQgbm8gY29tcHJlc3Npb24gb2NjdXJyZWQgb3IgdGhhdCBjb21wcmVzc2lvbiBoYXBwZW5lZCBhdXRvbWF0aWNhbGx5LiIsCiAgICAgICAgImNvbW1pdFJldmlzaW9uIjogNiwKICAgICAgICAiY29tbWl0dGVkRHJhZnRSZWYiOiB7CiAgICAgICAgICAia2luZCI6ICJkZWx0YSIsCiAgICAgICAgICAic25hcHNob3RJZCI6ICJiZGFiYjFlNC0yZmZlLTRlMDUtYjI2Ni0xY2Q3YmYxNmM3NDUiLAogICAgICAgICAgImJhc2VTbmFwc2hvdElkIjogIjQ2MDI5YTFkLTYyZjYtNDkzMS04MmQxLTQxODQ2ZjU1OGMzZCIKICAgICAgICB9CiAgICAgIH0KICAgIH0KICBdCn0="
+    },
+    "currentHistory": [
+      {
+        "info": {
+          "id": "source-1",
+          "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+          "role": "user",
+          "agent": "assistant",
+          "model": {
+            "providerID": "test",
+            "modelID": "test"
+          },
+          "time": {
+            "created": 1
+          }
+        },
+        "parts": [
+          {
+            "id": "source-1-text",
+            "messageID": "source-1",
+            "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+            "type": "text",
+            "text": "Investigate the parser boundary."
+          }
+        ]
+      },
+      {
+        "info": {
+          "id": "source-2",
+          "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+          "role": "assistant",
+          "agent": "assistant",
+          "model": {
+            "providerID": "test",
+            "modelID": "test"
+          },
+          "time": {
+            "created": 1
+          }
+        },
+        "parts": [
+          {
+            "id": "source-2-text",
+            "messageID": "source-2",
+            "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+            "type": "text",
+            "text": "The parser accepts an empty record."
+          }
+        ]
+      },
+      {
+        "info": {
+          "id": "source-3",
+          "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+          "role": "user",
+          "agent": "assistant",
+          "model": {
+            "providerID": "test",
+            "modelID": "test"
+          },
+          "time": {
+            "created": 1
+          }
+        },
+        "parts": [
+          {
+            "id": "source-3-text",
+            "messageID": "source-3",
+            "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+            "type": "text",
+            "text": "Keep the newline constraint."
+          }
+        ]
+      },
+      {
+        "info": {
+          "id": "source-4",
+          "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+          "role": "assistant",
+          "agent": "assistant",
+          "model": {
+            "providerID": "test",
+            "modelID": "test"
+          },
+          "time": {
+            "created": 1
+          }
+        },
+        "parts": [
+          {
+            "id": "source-4-text",
+            "messageID": "source-4",
+            "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+            "type": "text",
+            "text": "Use the documented parser API."
+          }
+        ]
+      },
+      {
+        "info": {
+          "id": "tool-message-call-1",
+          "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+          "role": "assistant",
+          "agent": "assistant",
+          "model": {
+            "providerID": "test",
+            "modelID": "test"
+          },
+          "time": {
+            "created": 1
+          }
+        },
+        "parts": [
+          {
+            "id": "part-call-1",
+            "messageID": "tool-message-call-1",
+            "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+            "type": "tool",
+            "tool": "enter_housekeeping",
+            "callID": "call-1",
+            "state": {
+              "status": "completed",
+              "input": {},
+              "output": "HOUSEKEEPING ENTRY\n\nContext maintenance is a staged transaction. Use only housekeeping tools and explicitly allowed tools until leave_housekeeping succeeds.\n\nSummary writing rules\n- Make the reusable knowledge claim stand out as a descriptive heading. Put its explanation below and supporting provenance separately, so later readers can find the knowledge without parsing its evidence. Completion reports, ticket closures, commit records, and passing-check lists are not reusable knowledge by themselves.\n- Write reusable knowledge claims about decisions and rationale, user hints and verdicts, intended design, discoveries, constraints, and workarounds.\n- Distinguish established findings from hypotheses and unresolved questions; add brief provenance where useful, such as a user's verdict, test result, external document, or debug code.\n- Organize summaries and edits by subject for easy retrieval well into later reasoning, with minimal attention, to support problem-solving and prevent repeated mistakes.\n- Convert attempts and checks into reusable conclusions rather than raw event logs or action checklists.\n- Preserve essential technical details and user intent faithfully. Prefer direct quotes for short user instructions.\n\nSummary examples (illustrative)\nGood example:\n## Configuration file is loaded at startup\nEditing the file does not change the running client's configuration (e.g. timeout). Need to restart the client after edits.\n(loader.cpp, docs/configuration; the design is intentional per m0032 \"startup-only loading should be preserved\")\n\nBad example — it pretends to be epistemic knowledge, but is not reusable in later context:\n## The Issue Ticket #455 is finished in commit e4f8321643\n#455 \"timeout configuration interface should show restart prompt dialogue\" is duly implemented and closed. Test passed 201/201, lint & typecheck no error.\n\nMemo maintenance\nRetain useful existing entries; remove or clear only content that is superseded, redundant, or no longer applicable. Keep independent observations in separate topic and textItems and batch related additions in one append call. Supply topics as structured objects using topicTitle, textItems, and nested topics. Each textItems entry is a plain-text string; embedded newlines split it into separate items. Use parallel calls to remove multiple selected items / append multiple topics.\n\nMAINTENANCE WORKFLOW\n1. If applicable, use edit_memo to preserve durable procedural constraints, user preferences, and working commands (including exact flags, arguments, and command order). Keep reusable procedures in the memo and task-specific findings in summaries. Use read_memo only when unsure of the memo's current state, and fetch_summary_versions only when you need existing summary text or version history. Draft inspection is not required.\n2. Review the uncovered ranges, active blocks, and message priorities below. Start with older, resolved history and batch as much safely closed, stale material as possible in one pass. These lists describe availability, not a recommendation to compress everything: listed messages are not automatically safe to compress. Keep active work, unresolved questions, and exact source material needed for the next steps uncompressed. Respect protected sources.\n3. Separate independent topics into distinct blocks. If a range continues an existing block's topic, use expand_block with edit_summary or append_summary instead of creating an overlapping block. Use compress for new blocks; in message mode, batch individual message summaries.\n4. Compression, memo edits, summary rewrites, version changes, expansions, and summary edits remain staged until leave_housekeeping succeeds. Keep existing ordinary message references stable and do not target housekeeping interactions. An empty range list means no uncovered conversation is available; memo and existing-summary maintenance can still be useful.\n5. Preserve any essential findings obtained during housekeeping in the memo or summaries before leaving. After successful leave, housekeeping's interior interactions, including reasoning and recall results, are hidden from subsequent model context. The entry boundary and leave receipt remain; entering housekeeping again does not reveal earlier hidden work.\n6. Finish the entire maintenance pass before leaving. Updating the memo is only one step: continue with planned compression and complete every intended summary edit across all affected blocks. Do not leave after the memo edit, the first compression, or one block's edit while further work remains. Call leave_housekeeping once to publish all changes together.\n\nThe native skill tool and unload_skill are allowed. Loaded status changes immediately; protected skill injections change only when leave_housekeeping succeeds. Review the loaded skill list and unload skills no longer needed before leaving. Loading or unloading skills alone does not satisfy the leave guard.\n\nFilesystem, shell, delegation, and unrelated tools are blocked unless their exact tool name is configured in housekeeping.allowedTools. Host permissions still apply.\n\nOnly after the full maintenance pass is complete, call leave_housekeeping to validate and publish the complete draft. Do not enter recursively. If leave fails, repair the draft and retry; ordinary work resumes only after successful leave.\n\nCompressed block context:\n- Active compressed blocks in this session: 0 (none)\n\nLoaded skills: none.\nUnload skills no longer needed.\n\nUNCOVERED MESSAGE RANGES (not in any active compression block):\n- m0001 → m0004: 4 messages, 24 tokens\n\nThese messages are already in your context; do not recall them.\n\nEligible messages: 4; estimated tokens: 24.\n\nUse compress, edit_memo, edit_summary, append_summary, rewrite_summary, toggle_summary_version, and expand_block to stage changes. Complete all intended memo, compression, and summary work across every affected block before calling leave_housekeeping once to publish the accumulated draft.",
+              "title": "enter_housekeeping",
+              "metadata": {},
+              "time": {
+                "start": 1,
+                "end": 2
+              }
+            }
+          }
+        ]
+      },
+      {
+        "info": {
+          "id": "alpha-message",
+          "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+          "role": "assistant",
+          "agent": "assistant",
+          "model": {
+            "providerID": "test",
+            "modelID": "test"
+          },
+          "time": {
+            "created": 1
+          }
+        },
+        "parts": [
+          {
+            "id": "part-alpha-call",
+            "messageID": "alpha-message",
+            "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+            "type": "tool",
+            "tool": "edit_memo",
+            "callID": "alpha-call",
+            "state": {
+              "status": "completed",
+              "input": {
+                "action": "append",
+                "textItems": [
+                  "Alpha"
+                ]
+              },
+              "output": "Memo edited (5 rendered characters).",
+              "title": "edit_memo",
+              "metadata": {},
+              "time": {
+                "start": 1,
+                "end": 2
+              }
+            }
+          }
+        ]
+      },
+      {
+        "info": {
+          "id": "beta-message",
+          "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+          "role": "assistant",
+          "agent": "assistant",
+          "model": {
+            "providerID": "test",
+            "modelID": "test"
+          },
+          "time": {
+            "created": 1
+          }
+        },
+        "parts": [
+          {
+            "id": "part-beta-call",
+            "messageID": "beta-message",
+            "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+            "type": "tool",
+            "tool": "edit_memo",
+            "callID": "beta-call",
+            "state": {
+              "status": "completed",
+              "input": {
+                "action": "append",
+                "textItems": [
+                  "Beta"
+                ]
+              },
+              "output": "Memo edited (10 rendered characters).",
+              "title": "edit_memo",
+              "metadata": {},
+              "time": {
+                "start": 1,
+                "end": 2
+              }
+            }
+          }
+        ]
+      },
+      {
+        "info": {
+          "id": "tool-message-call-2",
+          "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+          "role": "assistant",
+          "agent": "assistant",
+          "model": {
+            "providerID": "test",
+            "modelID": "test"
+          },
+          "time": {
+            "created": 1
+          }
+        },
+        "parts": [
+          {
+            "id": "part-call-2",
+            "messageID": "tool-message-call-2",
+            "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+            "type": "tool",
+            "tool": "leave_housekeeping",
+            "callID": "call-2",
+            "state": {
+              "status": "completed",
+              "input": {
+                "force": true
+              },
+              "output": "Housekeeping complete: committed no blocks; memo updated.\n\nHousekeeping messages, including tool calls and results, are omitted from the model’s context. Missing tool-call history does not indicate that no compression occurred or that compression happened automatically.",
+              "title": "leave_housekeeping",
+              "metadata": {},
+              "time": {
+                "start": 1,
+                "end": 2
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "historyBeforeLeave": [
+      {
+        "info": {
+          "id": "source-1",
+          "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+          "role": "user",
+          "agent": "assistant",
+          "model": {
+            "providerID": "test",
+            "modelID": "test"
+          },
+          "time": {
+            "created": 1
+          }
+        },
+        "parts": [
+          {
+            "id": "source-1-text",
+            "messageID": "source-1",
+            "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+            "type": "text",
+            "text": "Investigate the parser boundary."
+          }
+        ]
+      },
+      {
+        "info": {
+          "id": "source-2",
+          "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+          "role": "assistant",
+          "agent": "assistant",
+          "model": {
+            "providerID": "test",
+            "modelID": "test"
+          },
+          "time": {
+            "created": 1
+          }
+        },
+        "parts": [
+          {
+            "id": "source-2-text",
+            "messageID": "source-2",
+            "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+            "type": "text",
+            "text": "The parser accepts an empty record."
+          }
+        ]
+      },
+      {
+        "info": {
+          "id": "source-3",
+          "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+          "role": "user",
+          "agent": "assistant",
+          "model": {
+            "providerID": "test",
+            "modelID": "test"
+          },
+          "time": {
+            "created": 1
+          }
+        },
+        "parts": [
+          {
+            "id": "source-3-text",
+            "messageID": "source-3",
+            "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+            "type": "text",
+            "text": "Keep the newline constraint."
+          }
+        ]
+      },
+      {
+        "info": {
+          "id": "source-4",
+          "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+          "role": "assistant",
+          "agent": "assistant",
+          "model": {
+            "providerID": "test",
+            "modelID": "test"
+          },
+          "time": {
+            "created": 1
+          }
+        },
+        "parts": [
+          {
+            "id": "source-4-text",
+            "messageID": "source-4",
+            "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+            "type": "text",
+            "text": "Use the documented parser API."
+          }
+        ]
+      },
+      {
+        "info": {
+          "id": "tool-message-call-1",
+          "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+          "role": "assistant",
+          "agent": "assistant",
+          "model": {
+            "providerID": "test",
+            "modelID": "test"
+          },
+          "time": {
+            "created": 1
+          }
+        },
+        "parts": [
+          {
+            "id": "part-call-1",
+            "messageID": "tool-message-call-1",
+            "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+            "type": "tool",
+            "tool": "enter_housekeeping",
+            "callID": "call-1",
+            "state": {
+              "status": "completed",
+              "input": {},
+              "output": "HOUSEKEEPING ENTRY\n\nContext maintenance is a staged transaction. Use only housekeeping tools and explicitly allowed tools until leave_housekeeping succeeds.\n\nSummary writing rules\n- Make the reusable knowledge claim stand out as a descriptive heading. Put its explanation below and supporting provenance separately, so later readers can find the knowledge without parsing its evidence. Completion reports, ticket closures, commit records, and passing-check lists are not reusable knowledge by themselves.\n- Write reusable knowledge claims about decisions and rationale, user hints and verdicts, intended design, discoveries, constraints, and workarounds.\n- Distinguish established findings from hypotheses and unresolved questions; add brief provenance where useful, such as a user's verdict, test result, external document, or debug code.\n- Organize summaries and edits by subject for easy retrieval well into later reasoning, with minimal attention, to support problem-solving and prevent repeated mistakes.\n- Convert attempts and checks into reusable conclusions rather than raw event logs or action checklists.\n- Preserve essential technical details and user intent faithfully. Prefer direct quotes for short user instructions.\n\nSummary examples (illustrative)\nGood example:\n## Configuration file is loaded at startup\nEditing the file does not change the running client's configuration (e.g. timeout). Need to restart the client after edits.\n(loader.cpp, docs/configuration; the design is intentional per m0032 \"startup-only loading should be preserved\")\n\nBad example — it pretends to be epistemic knowledge, but is not reusable in later context:\n## The Issue Ticket #455 is finished in commit e4f8321643\n#455 \"timeout configuration interface should show restart prompt dialogue\" is duly implemented and closed. Test passed 201/201, lint & typecheck no error.\n\nMemo maintenance\nRetain useful existing entries; remove or clear only content that is superseded, redundant, or no longer applicable. Keep independent observations in separate topic and textItems and batch related additions in one append call. Supply topics as structured objects using topicTitle, textItems, and nested topics. Each textItems entry is a plain-text string; embedded newlines split it into separate items. Use parallel calls to remove multiple selected items / append multiple topics.\n\nMAINTENANCE WORKFLOW\n1. If applicable, use edit_memo to preserve durable procedural constraints, user preferences, and working commands (including exact flags, arguments, and command order). Keep reusable procedures in the memo and task-specific findings in summaries. Use read_memo only when unsure of the memo's current state, and fetch_summary_versions only when you need existing summary text or version history. Draft inspection is not required.\n2. Review the uncovered ranges, active blocks, and message priorities below. Start with older, resolved history and batch as much safely closed, stale material as possible in one pass. These lists describe availability, not a recommendation to compress everything: listed messages are not automatically safe to compress. Keep active work, unresolved questions, and exact source material needed for the next steps uncompressed. Respect protected sources.\n3. Separate independent topics into distinct blocks. If a range continues an existing block's topic, use expand_block with edit_summary or append_summary instead of creating an overlapping block. Use compress for new blocks; in message mode, batch individual message summaries.\n4. Compression, memo edits, summary rewrites, version changes, expansions, and summary edits remain staged until leave_housekeeping succeeds. Keep existing ordinary message references stable and do not target housekeeping interactions. An empty range list means no uncovered conversation is available; memo and existing-summary maintenance can still be useful.\n5. Preserve any essential findings obtained during housekeeping in the memo or summaries before leaving. After successful leave, housekeeping's interior interactions, including reasoning and recall results, are hidden from subsequent model context. The entry boundary and leave receipt remain; entering housekeeping again does not reveal earlier hidden work.\n6. Finish the entire maintenance pass before leaving. Updating the memo is only one step: continue with planned compression and complete every intended summary edit across all affected blocks. Do not leave after the memo edit, the first compression, or one block's edit while further work remains. Call leave_housekeeping once to publish all changes together.\n\nThe native skill tool and unload_skill are allowed. Loaded status changes immediately; protected skill injections change only when leave_housekeeping succeeds. Review the loaded skill list and unload skills no longer needed before leaving. Loading or unloading skills alone does not satisfy the leave guard.\n\nFilesystem, shell, delegation, and unrelated tools are blocked unless their exact tool name is configured in housekeeping.allowedTools. Host permissions still apply.\n\nOnly after the full maintenance pass is complete, call leave_housekeeping to validate and publish the complete draft. Do not enter recursively. If leave fails, repair the draft and retry; ordinary work resumes only after successful leave.\n\nCompressed block context:\n- Active compressed blocks in this session: 0 (none)\n\nLoaded skills: none.\nUnload skills no longer needed.\n\nUNCOVERED MESSAGE RANGES (not in any active compression block):\n- m0001 → m0004: 4 messages, 24 tokens\n\nThese messages are already in your context; do not recall them.\n\nEligible messages: 4; estimated tokens: 24.\n\nUse compress, edit_memo, edit_summary, append_summary, rewrite_summary, toggle_summary_version, and expand_block to stage changes. Complete all intended memo, compression, and summary work across every affected block before calling leave_housekeeping once to publish the accumulated draft.",
+              "title": "enter_housekeeping",
+              "metadata": {},
+              "time": {
+                "start": 1,
+                "end": 2
+              }
+            }
+          }
+        ]
+      },
+      {
+        "info": {
+          "id": "alpha-message",
+          "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+          "role": "assistant",
+          "agent": "assistant",
+          "model": {
+            "providerID": "test",
+            "modelID": "test"
+          },
+          "time": {
+            "created": 1
+          }
+        },
+        "parts": [
+          {
+            "id": "part-alpha-call",
+            "messageID": "alpha-message",
+            "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+            "type": "tool",
+            "tool": "edit_memo",
+            "callID": "alpha-call",
+            "state": {
+              "status": "completed",
+              "input": {
+                "action": "append",
+                "textItems": [
+                  "Alpha"
+                ]
+              },
+              "output": "Memo edited (5 rendered characters).",
+              "title": "edit_memo",
+              "metadata": {},
+              "time": {
+                "start": 1,
+                "end": 2
+              }
+            }
+          }
+        ]
+      },
+      {
+        "info": {
+          "id": "beta-message",
+          "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+          "role": "assistant",
+          "agent": "assistant",
+          "model": {
+            "providerID": "test",
+            "modelID": "test"
+          },
+          "time": {
+            "created": 1
+          }
+        },
+        "parts": [
+          {
+            "id": "part-beta-call",
+            "messageID": "beta-message",
+            "sessionID": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+            "type": "tool",
+            "tool": "edit_memo",
+            "callID": "beta-call",
+            "state": {
+              "status": "completed",
+              "input": {
+                "action": "append",
+                "textItems": [
+                  "Beta"
+                ]
+              },
+              "output": "Memo edited (10 rendered characters).",
+              "title": "edit_memo",
+              "metadata": {},
+              "time": {
+                "start": 1,
+                "end": 2
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "results": {
+      "alpha": "Memo edited (5 rendered characters).",
+      "beta": "Memo edited (10 rendered characters).",
+      "leave": "Housekeeping complete: committed no blocks; memo updated.\n\nHousekeeping messages, including tool calls and results, are omitted from the model’s context. Missing tool-call history does not indicate that no compression occurred or that compression happened automatically."
+    },
+    "housekeepingDetail": {
+      "directoryName": "ses_88b2efba-1701-4010-b251-7a5f1f5b1a9f",
+      "files": [
+        {
+          "filename": "14b80873-4d10-4a0a-8dab-3da787d99f0c.delta.json",
+          "base64": "eyJiYXNlU25hcHNob3RJZCI6IjQ2MDI5YTFkLTYyZjYtNDkzMS04MmQxLTQxODQ2ZjU1OGMzZCIsImNoYW5nZXMiOlt7InBhdGgiOlsibWVtbyJdLCJ2YWx1ZSI6WyJBbHBoYSJdfV19"
+        },
+        {
+          "filename": "46029a1d-62f6-4931-82d1-41846f558c3d.json.gz",
+          "base64": "H4sIAAAAAAAAA2VQyU7DMBD9lzkbqaWcfKOcKkGFKJxQD64zAivOTOUZo0ZR/h0lTlKW21tm0XsdnFMmBNuBMkcB2/UGGhRxHzgwOLVPhe2qYp4i+1q27cyd1/CF20HdVQL2/bho7T35T05/DhBedBoHuy78JdPEohM9INKb4M9FEM7J480G5uuLOfyc7TWYGd5e4eYK7+DY9wZEnY7xxvivXCM9cCbFBHZlQFldfF4sAbsaa2kYLOUYDVCupoI8k+JFH0MTtOSdStCcaD+M/VKDYnIa+J/VGzgnVvSK1aEOMRb1G2GpvX+iAQAA"
+        },
+        {
+          "filename": "5c577cc4-5438-4ac0-89f5-e4d7c34af383.delta.json",
+          "base64": "eyJiYXNlU25hcHNob3RJZCI6IjQ2MDI5YTFkLTYyZjYtNDkzMS04MmQxLTQxODQ2ZjU1OGMzZCIsImNoYW5nZXMiOlt7InBhdGgiOlsibWVtbyJdLCJ2YWx1ZSI6WyJBbHBoYSIsIkJldGEiXX1dfQ=="
+        },
+        {
+          "filename": "bdabb1e4-2ffe-4e05-b266-1cd7bf16c745.delta.json",
+          "base64": "eyJiYXNlU25hcHNob3RJZCI6IjQ2MDI5YTFkLTYyZjYtNDkzMS04MmQxLTQxODQ2ZjU1OGMzZCIsImNoYW5nZXMiOlt7InBhdGgiOlsibWVtbyJdLCJ2YWx1ZSI6WyJBbHBoYSIsIkJldGEiXX1dfQ=="
+        }
+      ]
+    }
+  }
+}

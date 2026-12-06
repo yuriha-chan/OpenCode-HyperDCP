@@ -5,7 +5,8 @@ import { REWRITE_FORMAT_EXTENSION } from "./prompts/rewrite-summary"
 import type { PromptStore } from "./prompts/store"
 import { loadAndReconcileSession, runSharedHousekeepingMutation } from "./housekeeping/state"
 import type { SharedOperationContext, ToolExecutionContext } from "./housekeeping/types"
-import { materializePendingSummary } from "./expand-block"
+import { addSummaryVersion, materializeSummaryDocument } from "./housekeeping/staging-block"
+import { readStagedBlock } from "./housekeeping/reads"
 
 export interface RewriteSummaryInput {
     blockId: number
@@ -36,9 +37,9 @@ export async function rewriteSummary(
         toolContext,
         "rewrite_summary",
         input,
-        async (operationCtx) => {
-            const block = operationCtx.state.prune.messages.blocksById.get(input.blockId)
-            if (!block) {
+        async (_operationCtx, entry, staging) => {
+            const working = await readStagedBlock(entry, staging, input.blockId)
+            if (!working) {
                 throw new Error(
                     `Block ${input.blockId} not found. Use /dcp view to see available blocks.`,
                 )
@@ -49,17 +50,15 @@ export async function rewriteSummary(
                 throw new Error("Summary must not be empty.")
             }
 
-            materializePendingSummary(block)
+            const resulting = structuredClone(working.block)
+            materializeSummaryDocument(resulting, working.pendingDocument)
+            addSummaryVersion(resulting, trimmed)
 
-            if (!Array.isArray(block.summaryVersions)) {
-                block.summaryVersions = []
+            const versionLabel = resulting.activeVersionIndex
+            return {
+                result: `Rewrote summary for block ${input.blockId} (v${versionLabel} now active). Previous versions can be toggled with /dcp toggle ${input.blockId}.`,
+                edits: [{ kind: "rewrite-summary", blockId: input.blockId, document: trimmed }],
             }
-
-            block.summaryVersions.push(trimmed)
-            block.activeVersionIndex = block.summaryVersions.length + 1
-
-            const versionLabel = block.activeVersionIndex
-            return `Rewrote summary for block ${input.blockId} (v${versionLabel} now active). Previous versions can be toggled with /dcp toggle ${input.blockId}.`
         },
     )
 }

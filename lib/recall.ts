@@ -1,6 +1,6 @@
 import { tool } from "@opencode-ai/plugin"
 import type { ToolContext } from "./compress/types"
-import type { SessionState, WithParts } from "./state"
+import type { CompressionBlock, MessageIdState, SessionState, WithParts } from "./state"
 import { RECALL_FORMAT_EXTENSION } from "./prompts/recall"
 import type { PromptStore } from "./prompts/store"
 import { parseMessageRef } from "./message-ids"
@@ -9,9 +9,11 @@ import { isIgnoredUserMessage } from "./messages/query"
 import { countAllMessageTokens } from "./token-utils"
 import { formatTokenCount } from "./ui/utils"
 import { eligibleConversationMessages, projectEligibleSourceMessages } from "./housekeeping/history"
-import { draftState } from "./housekeeping/state"
-import { loadAndReconcileSession } from "./housekeeping/state"
+import { housekeepingHistoryEntry } from "./housekeeping/episodes"
+import { activeHousekeepingEpisode, loadAndReconcileSession } from "./housekeeping/state"
 import { withSessionCoordinator } from "./housekeeping/coordinator"
+import { readHousekeepingEntry, readStagedBlocks } from "./housekeeping/reads"
+import type { HousekeepingRepository } from "./housekeeping/repository"
 
 export interface RecallCompressedInput {
     action: "get" | "search"
@@ -27,6 +29,7 @@ export interface RecallCompressedInput {
 interface RecallContext {
     state: SessionState
     refreshSession(sessionID: string): Promise<WithParts[]>
+    housekeepingRepository?: HousekeepingRepository
 }
 
 function buildSchema() {
@@ -82,8 +85,8 @@ function formatMessage(msg: WithParts): string {
     return lines.join("\n")
 }
 
-function resolveRefToRawId(ctx: Pick<RecallContext, "state">, ref: string): string | null {
-    const rawId = ctx.state.messageIds.byRef.get(ref)
+function resolveRefToRawId(messageIds: MessageIdState, ref: string): string | null {
+    const rawId = messageIds.byRef.get(ref)
     if (rawId) return rawId
     return null
 }
@@ -97,21 +100,21 @@ function findMessageIndex(messages: WithParts[], rawId: string | null): number {
 }
 
 function collectMessageIdsForBlock(
-    ctx: Pick<RecallContext, "state">,
+    blocksById: Map<number, CompressionBlock>,
     blockId: number,
 ): string[] | null {
-    const block = ctx.state.prune.messages.blocksById.get(blockId)
+    const block = blocksById.get(blockId)
     if (!block) return null
     return [...block.effectiveMessageIds]
 }
 
 function collectMessageIdsForBlockRange(
-    ctx: Pick<RecallContext, "state">,
+    blocksById: Map<number, CompressionBlock>,
     start: number,
     end: number,
 ): string[] {
     const ids = new Set<string>()
-    for (const [id, block] of ctx.state.prune.messages.blocksById) {
+    for (const [id, block] of blocksById) {
         if (id >= start && id <= end) {
             for (const msgId of block.effectiveMessageIds) {
                 ids.add(msgId)
@@ -122,7 +125,7 @@ function collectMessageIdsForBlockRange(
 }
 
 function collectMessageIdsForMessageRange(
-    ctx: Pick<RecallContext, "state">,
+    messageIds: MessageIdState,
     messages: WithParts[],
     startRef: string,
     endRef: string,
@@ -135,7 +138,7 @@ function collectMessageIdsForMessageRange(
     for (let index = 0; index < messages.length; index++) {
         const message = messages[index]
         if (!message || isIgnoredUserMessage(message)) continue
-        const ref = ctx.state.messageIds.byRawId.get(message.info.id)
+        const ref = messageIds.byRawId.get(message.info.id)
         const refIndex = ref ? parseMessageRef(ref) : null
         if (refIndex !== null) selectableIndexes.set(refIndex, index)
     }
@@ -239,19 +242,31 @@ export async function recallCompressed(
             messages,
             ctx.state.housekeepingHistory,
         )
-        const operationCtx = ctx.state.housekeeping
-            ? { ...ctx, state: (await draftState(ctx.state)) as typeof ctx.state }
-            : ctx
-        const rawMessages = ctx.state.housekeeping
-            ? projectEligibleSourceMessages(historicalMessages, ctx.state.housekeeping)
+        const workspace = ctx.state.housekeeping
+        const activeEpisode = workspace ? activeHousekeepingEpisode(ctx.state) : null
+        const rawMessages = activeEpisode
+            ? projectEligibleSourceMessages(
+                  historicalMessages,
+                  housekeepingHistoryEntry(activeEpisode),
+              )
             : historicalMessages
+        const blocksById = workspace
+            ? new Map(
+                  [
+                      ...(await readStagedBlocks(
+                          await readHousekeepingEntry(ctx.state, ctx.housekeepingRepository),
+                          workspace.staging,
+                      )),
+                  ].map(([id, working]) => [id, working.block] as const),
+              )
+            : ctx.state.prune.messages.blocksById
 
         if (input.action === "get") {
-            return handleGet(operationCtx, rawMessages, input)
+            return handleGet(ctx.state.messageIds, rawMessages, input)
         }
 
         if (input.action === "search") {
-            return handleSearch(operationCtx, rawMessages, input)
+            return handleSearch(blocksById, ctx.state.messageIds, rawMessages, input)
         }
 
         throw new Error(`Unknown action: ${input.action}`)
@@ -267,6 +282,7 @@ export function createRecallCompressedTool(ctx: ToolContext): ReturnType<typeof 
                 {
                     state: ctx.state,
                     refreshSession: (sessionID) => loadAndReconcileSession(ctx, sessionID),
+                    housekeepingRepository: ctx.housekeepingRepository,
                 },
                 toolCtx.sessionID,
                 args as RecallCompressedInput,
@@ -276,7 +292,7 @@ export function createRecallCompressedTool(ctx: ToolContext): ReturnType<typeof 
 }
 
 function handleGet(
-    ctx: Pick<RecallContext, "state">,
+    messageIds: MessageIdState,
     messages: WithParts[],
     input: RecallCompressedInput,
 ): string {
@@ -284,7 +300,7 @@ function handleGet(
     let label = ""
 
     if (input.messageId) {
-        const rawId = resolveRefToRawId(ctx, input.messageId)
+        const rawId = resolveRefToRawId(messageIds, input.messageId)
         if (!rawId) {
             throw new Error(`Message ${input.messageId} not found in context.`)
         }
@@ -292,7 +308,7 @@ function handleGet(
         label = `Message ${input.messageId}`
     } else if (input.messageIdStart && input.messageIdEnd) {
         targetIds = collectMessageIdsForMessageRange(
-            ctx,
+            messageIds,
             messages,
             input.messageIdStart,
             input.messageIdEnd,
@@ -339,7 +355,8 @@ function handleGet(
 }
 
 function handleSearch(
-    ctx: Pick<RecallContext, "state">,
+    blocksById: Map<number, CompressionBlock>,
+    messageIds: MessageIdState,
     messages: WithParts[],
     input: RecallCompressedInput,
 ): string {
@@ -350,23 +367,23 @@ function handleSearch(
     let targetIds: string[]
 
     if (input.blockId !== undefined) {
-        const ids = collectMessageIdsForBlock(ctx, input.blockId)
+        const ids = collectMessageIdsForBlock(blocksById, input.blockId)
         if (ids === null) {
             throw new Error(`Block ${input.blockId} not found.`)
         }
         targetIds = ids
     } else if (input.blockIdStart !== undefined && input.blockIdEnd !== undefined) {
-        targetIds = collectMessageIdsForBlockRange(ctx, input.blockIdStart, input.blockIdEnd)
+        targetIds = collectMessageIdsForBlockRange(blocksById, input.blockIdStart, input.blockIdEnd)
     } else if (input.messageIdStart && input.messageIdEnd) {
         targetIds = collectMessageIdsForMessageRange(
-            ctx,
+            messageIds,
             messages,
             input.messageIdStart,
             input.messageIdEnd,
         )
     } else {
         targetIds = []
-        for (const block of ctx.state.prune.messages.blocksById.values()) {
+        for (const block of blocksById.values()) {
             for (const msgId of block.effectiveMessageIds) {
                 targetIds.push(msgId)
             }
@@ -377,5 +394,5 @@ function handleSearch(
         return "No messages to search."
     }
 
-    return searchMessages(messages, new Set(targetIds), input.query, ctx.state.messageIds.byRawId)
+    return searchMessages(messages, new Set(targetIds), input.query, messageIds.byRawId)
 }

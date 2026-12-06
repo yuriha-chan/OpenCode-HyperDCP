@@ -1,17 +1,23 @@
-import type {
-    HousekeepingDraft,
-    HousekeepingDraftRef,
-    HousekeepingTransaction,
-    SessionState,
-    WithParts,
-} from "../state"
-import { readHousekeepingDraft } from "../state/housekeeping-draft-store"
-import { LEAVE_QUALIFYING_OPERATIONS, operationIdentity } from "./types"
+import type { SessionState, WithParts } from "../state"
+import type { HousekeepingEpisode } from "./episodes"
+import { housekeepingHistoryEntry, reconcileHousekeepingEpisodes } from "./episodes"
+import { createHousekeepingRepository } from "./repository"
+import { LEAVE_QUALIFYING_OPERATIONS } from "./types"
 
 export const HOUSEKEEPING_ENTRY_WITH_COMPRESSION =
     "Housekeeping finished. Tool calls during housekeeping are removed from history. Missing tool calls in history is expected."
 export const HOUSEKEEPING_ENTRY_WITHOUT_COMPRESSION =
     "Housekeeping finished. Tool calls during housekeeping are removed from history. No compression is done because of error or model decision. Do not retry housekeeping."
+
+export interface HousekeepingHistoryEntry {
+    id: string
+    sessionId: string
+    entryMessageId: string
+    entryCallId: string
+    sourceMessageIds: string[]
+    operationRecords: Array<{ messageId: string; callId: string; tool: string }>
+    completed?: { leaveMessageId: string; leaveCallId: string; receipt: string }
+}
 
 const HOUSEKEEPING_TOOL_NAMES = new Set([
     "enter_housekeeping",
@@ -56,7 +62,7 @@ const OPERATION_CATEGORY_ORDER = [
     "sweep",
 ] as const
 
-function formatOperationCounts(transaction: HousekeepingTransaction): string {
+function formatOperationCounts(transaction: HousekeepingHistoryEntry): string {
     const counts = new Map<string, number>()
     for (const operation of transaction.operationRecords) {
         const category = OPERATION_CATEGORIES.get(operation.tool)
@@ -79,7 +85,7 @@ export function captureEligibleSourceMessages(
     messages: WithParts[],
     entryMessageId: string,
     entryCallId: string,
-    transactions: HousekeepingTransaction[],
+    transactions: HousekeepingHistoryEntry[],
 ): string[] {
     const projected = projectHousekeepingHistory(messages, transactions)
     const sourceMessageIds: string[] = []
@@ -99,7 +105,7 @@ export function captureEligibleSourceMessages(
 
 export function projectEligibleSourceMessages(
     messages: WithParts[],
-    transaction: Pick<HousekeepingTransaction, "sourceMessageIds">,
+    transaction: Pick<HousekeepingHistoryEntry, "sourceMessageIds">,
 ): WithParts[] {
     const allowed = new Set(transaction.sourceMessageIds)
     return messages.flatMap((message) => {
@@ -149,7 +155,7 @@ function maskingSegments(
 
 export function planHousekeepingProjection(
     parts: readonly ProjectionPart[],
-    transactions: readonly HousekeepingTransaction[],
+    transactions: readonly HousekeepingHistoryEntry[],
     messageIds: readonly string[],
     messageEnds: readonly number[],
 ) {
@@ -247,7 +253,7 @@ export function planHousekeepingProjection(
 
 export function projectHousekeepingHistory(
     messages: WithParts[],
-    transactions: HousekeepingTransaction[],
+    transactions: HousekeepingHistoryEntry[],
 ): WithParts[] {
     const parts: ProjectionPart[] = []
     const messageIds: string[] = []
@@ -290,8 +296,9 @@ export function projectHousekeepingHistory(
 
 export function eligibleConversationMessages(
     messages: WithParts[],
-    transactions: HousekeepingTransaction[],
+    episodes: readonly HousekeepingEpisode[],
 ): WithParts[] {
+    const transactions = episodes.map(housekeepingHistoryEntry)
     const projected = projectHousekeepingHistory(messages, transactions)
     const callIds = new Set(
         transactions.flatMap((transaction) => [
@@ -321,293 +328,16 @@ export async function reconcileHousekeepingHistory(
     state: SessionState,
     messages: WithParts[],
 ): Promise<boolean> {
-    let changed = false
-    const hasCall = (messageId: string, callId: string): boolean =>
-        messages.some(
-            (message) =>
-                message.info.id === messageId &&
-                message.parts.some((part) => part.type === "tool" && part.callID === callId),
-        )
-    const callSurvives = (record: HousekeepingTransaction["operationRecords"][number]): boolean =>
-        record.tool.startsWith("command:")
-            ? messages.some((message) => message.info.id === record.messageId)
-            : hasCall(record.messageId, record.callId)
-    const readDraft = (transaction: HousekeepingTransaction, ref: HousekeepingDraftRef) =>
-        readHousekeepingDraft(transaction.sessionId, ref)
-    const survivingOperationRefs = (
-        transaction: HousekeepingTransaction,
-        operations: HousekeepingTransaction["operationRecords"],
-        active?: HousekeepingTransaction,
-    ): Record<string, HousekeepingTransaction["operationDraftRefs"][string]> =>
-        Object.fromEntries(
-            operations.flatMap((operation) => {
-                const key = operationIdentity(operation.messageId, operation.callId)
-                const ref = active?.operationDraftRefs[key] ?? transaction.operationDraftRefs[key]
-                return ref ? [[key, structuredClone(ref)] as const] : []
-            }),
-        )
-    const lastDraftRef = (
-        refs: Record<string, HousekeepingTransaction["operationDraftRefs"][string]>,
-        order: string[],
-        baseRef: HousekeepingTransaction["baseRef"],
-    ): HousekeepingDraftRef => {
-        if (!order.length) return structuredClone(baseRef)
-        const key = order.at(-1)!
-        const ref = refs[key]
-        if (!ref) throw new Error(`Missing housekeeping checkpoint reference for ${key}.`)
-        return structuredClone(ref)
-    }
-    const transactions = [...state.housekeepingHistory]
-    const undoTransactions = transactions
-        .filter((transaction) => {
-            if (!transaction.completed) return false
-            const entrySurvives = hasCall(transaction.entryMessageId, transaction.entryCallId)
-            const leaveSurvives = hasCall(
-                transaction.completed.leaveMessageId,
-                transaction.completed.leaveCallId,
-            )
-            return (
-                (!entrySurvives || !leaveSurvives) && !(state.lastCompaction > 0 && !entrySurvives)
-            )
-        })
-        .reverse()
-    const undoIds = new Set(undoTransactions.map((transaction) => transaction.id))
-    for (const transaction of [
-        ...undoTransactions,
-        ...transactions.filter((item) => !undoIds.has(item.id)),
-    ]) {
-        const entrySurvives = hasCall(transaction.entryMessageId, transaction.entryCallId)
-        const leaveSurvives = transaction.completed
-            ? hasCall(transaction.completed.leaveMessageId, transaction.completed.leaveCallId)
-            : false
-        const active = state.housekeeping?.id === transaction.id ? state.housekeeping : undefined
-        const survivingOperations = transaction.operationRecords.filter(callSurvives)
-        const survivingOrder = survivingOperations.map((operation) =>
-            operationIdentity(operation.messageId, operation.callId),
-        )
-        const compactedPastEntry = state.lastCompaction > 0 && !entrySurvives
-
-        if (!entrySurvives && compactedPastEntry) continue
-
-        if (active && entrySurvives && !leaveSurvives) {
-            if (!sameOrder(active.operationOrder, survivingOrder)) {
-                const operationDraftRefs = survivingOperationRefs(
-                    transaction,
-                    survivingOperations,
-                    active,
-                )
-                active.operationOrder = survivingOrder
-                active.operationRecords = survivingOperations
-                active.operationDraftRefs = operationDraftRefs
-                active.operationResults = Object.fromEntries(
-                    survivingOperations.flatMap((operation) => {
-                        const key = operationIdentity(operation.messageId, operation.callId)
-                        const result =
-                            active.operationResults[key] ?? transaction.operationResults[key]
-                        return result ? [[key, result] as const] : []
-                    }),
-                )
-                active.operations = Object.fromEntries(
-                    survivingOperations.map((operation) => [
-                        operationIdentity(operation.messageId, operation.callId),
-                        operation.result,
-                    ]),
-                )
-                active.draftRef = lastDraftRef(operationDraftRefs, survivingOrder, active.baseRef)
-                transaction.operationOrder = [...active.operationOrder]
-                transaction.operationRecords = [...active.operationRecords]
-                transaction.operationDraftRefs = structuredClone(active.operationDraftRefs)
-                transaction.operationResults = structuredClone(active.operationResults)
-                transaction.operations = structuredClone(active.operations)
-                transaction.draftRef = structuredClone(active.draftRef)
-                changed = true
-            }
-            continue
-        }
-
-        if (transaction.completed && (!entrySurvives || !leaveSurvives) && !compactedPastEntry) {
-            if (!transaction.reverted) {
-                const workingDraft = await readDraft(transaction, transaction.draftRef)
-                const baseDraft = await readDraft(transaction, transaction.baseRef)
-                applyDraftDelta(state, workingDraft, baseDraft)
-                state.contentRevision = transaction.baseRevision
-                transaction.reverted = true
-                changed = true
-            }
-            if (entrySurvives) {
-                const operationDraftRefs = survivingOperationRefs(transaction, survivingOperations)
-                const reopened: HousekeepingTransaction = {
-                    ...structuredClone(transaction),
-                    completed: undefined,
-                    operationOrder: [...survivingOrder],
-                    operationRecords: survivingOperations,
-                    operationDraftRefs,
-                    operationResults: Object.fromEntries(
-                        survivingOperations.map((operation) => {
-                            const key = operationIdentity(operation.messageId, operation.callId)
-                            return [key, { result: operation.result }]
-                        }),
-                    ),
-                    operations: Object.fromEntries(
-                        survivingOperations.map((operation) => [
-                            operationIdentity(operation.messageId, operation.callId),
-                            operation.result,
-                        ]),
-                    ),
-                    draftRef: lastDraftRef(operationDraftRefs, survivingOrder, transaction.baseRef),
-                }
-                state.housekeeping = reopened
-                changed = true
-            } else if (state.housekeeping?.id === transaction.id) {
-                state.housekeeping = null
-                changed = true
-            }
-            continue
-        }
-
-        if (transaction.completed && entrySurvives && leaveSurvives && transaction.reverted) {
-            const baseDraft = await readDraft(transaction, transaction.baseRef)
-            const committedDraft = await readDraft(
-                transaction,
-                transaction.completed.committedDraftRef,
-            )
-            applyDraftDelta(state, baseDraft, committedDraft)
-            state.contentRevision = transaction.baseRevision + 1
-            transaction.reverted = false
-            if (state.housekeeping?.id === transaction.id) state.housekeeping = null
-            changed = true
-        }
-        if (!entrySurvives && active) {
-            state.housekeeping = null
-            transaction.reverted = true
-            changed = true
-        }
-    }
-    return changed
-}
-
-function sameOrder(left: string[], right: string[]): boolean {
-    return left.length === right.length && left.every((value, index) => value === right[index])
-}
-
-export function applyDraftDelta(
-    target: SessionState,
-    from: HousekeepingDraft,
-    to: HousekeepingDraft,
-): void {
-    const messageState = target.prune.messages
-    const touchedMessages = new Set<string>()
-    const blockIds = new Set([
-        ...from.prune.messages.blocksById.keys(),
-        ...to.prune.messages.blocksById.keys(),
-    ])
-    for (const blockId of blockIds) {
-        const before = from.prune.messages.blocksById.get(blockId)
-        const after = to.prune.messages.blocksById.get(blockId)
-        if (JSON.stringify(before) === JSON.stringify(after)) continue
-        const current = messageState.blocksById.get(blockId)
-        for (const messageId of before?.effectiveMessageIds ?? []) touchedMessages.add(messageId)
-        for (const messageId of after?.effectiveMessageIds ?? []) touchedMessages.add(messageId)
-        if (!after) {
-            if (JSON.stringify(current) === JSON.stringify(before))
-                messageState.blocksById.delete(blockId)
-            continue
-        }
-        if (!before) {
-            if (!current) messageState.blocksById.set(blockId, structuredClone(after))
-            continue
-        }
-        if (!current) continue
-        const merged = structuredClone(current)
-        const keys = new Set([...Object.keys(before), ...Object.keys(after)])
-        for (const key of keys) {
-            const previousValue = (before as unknown as Record<string, unknown>)[key]
-            const nextValue = (after as unknown as Record<string, unknown>)[key]
-            if (JSON.stringify(previousValue) === JSON.stringify(nextValue)) continue
-            const currentValue = (current as unknown as Record<string, unknown>)[key]
-            if (JSON.stringify(currentValue) !== JSON.stringify(previousValue)) continue
-            if (key in after)
-                (merged as unknown as Record<string, unknown>)[key] = structuredClone(nextValue)
-            else delete (merged as unknown as Record<string, unknown>)[key]
-        }
-        messageState.blocksById.set(blockId, merged)
-    }
-    for (const [toolId, count] of from.prune.tools) {
-        if (to.prune.tools.get(toolId) === count) continue
-        if (target.prune.tools.get(toolId) === count) {
-            if (to.prune.tools.has(toolId))
-                target.prune.tools.set(toolId, to.prune.tools.get(toolId)!)
-            else target.prune.tools.delete(toolId)
-        }
-    }
-    for (const [toolId, count] of to.prune.tools) {
-        if (!from.prune.tools.has(toolId) && !target.prune.tools.has(toolId))
-            target.prune.tools.set(toolId, count)
-    }
-    for (const messageId of touchedMessages) {
-        const prior =
-            messageState.byMessageId.get(messageId) ??
-            from.prune.messages.byMessageId.get(messageId) ??
-            to.prune.messages.byMessageId.get(messageId)
-        if (!prior) continue
-        const allBlockIds = [...messageState.blocksById.values()]
-            .filter((block) => block.effectiveMessageIds.includes(messageId))
-            .map((block) => block.blockId)
-            .sort((a, b) => a - b)
-        if (!allBlockIds.length) {
-            messageState.byMessageId.delete(messageId)
-            continue
-        }
-        messageState.byMessageId.set(messageId, {
-            tokenCount: prior.tokenCount,
-            allBlockIds,
-            activeBlockIds: allBlockIds.filter((id) => messageState.blocksById.get(id)?.active),
-        })
-    }
-    messageState.activeBlockIds = new Set(
-        [...messageState.blocksById.values()]
-            .filter((block) => block.active)
-            .map((block) => block.blockId),
+    const reconciliation = await reconcileHousekeepingEpisodes(
+        state,
+        state.housekeepingHistory,
+        state.housekeeping,
+        messages,
+        createHousekeepingRepository(),
     )
-    messageState.activeByAnchorMessageId = new Map(
-        [...messageState.blocksById.values()]
-            .filter((block) => block.active)
-            .map((block) => [block.anchorMessageId, block.blockId]),
-    )
-    messageState.nextBlockId = Math.max(
-        messageState.nextBlockId,
-        from.prune.messages.nextBlockId,
-        to.prune.messages.nextBlockId,
-    )
-    messageState.nextRunId = Math.max(
-        messageState.nextRunId,
-        from.prune.messages.nextRunId,
-        to.prune.messages.nextRunId,
-    )
-    target.stats.pruneTokenCounter += to.stats.pruneTokenCounter - from.stats.pruneTokenCounter
-    target.stats.totalPruneTokens += to.stats.totalPruneTokens - from.stats.totalPruneTokens
-    if (JSON.stringify(target.memo) === JSON.stringify(from.memo))
-        target.memo = structuredClone(to.memo)
-    if (JSON.stringify(target.protectedSkills) === JSON.stringify(from.protectedSkills))
-        target.protectedSkills = structuredClone(to.protectedSkills)
-    mergeSetDelta(
-        target.nudges.contextLimitAnchors,
-        from.nudges.contextLimitAnchors,
-        to.nudges.contextLimitAnchors,
-    )
-    mergeSetDelta(
-        target.nudges.turnNudgeAnchors,
-        from.nudges.turnNudgeAnchors,
-        to.nudges.turnNudgeAnchors,
-    )
-    mergeSetDelta(
-        target.nudges.iterationNudgeAnchors,
-        from.nudges.iterationNudgeAnchors,
-        to.nudges.iterationNudgeAnchors,
-    )
-}
-
-function mergeSetDelta(target: Set<string>, from: Set<string>, to: Set<string>): void {
-    for (const value of from) if (!to.has(value)) target.delete(value)
-    for (const value of to) if (!from.has(value)) target.add(value)
+    if (!reconciliation.changed) return false
+    Object.assign(state, reconciliation.state)
+    state.housekeeping = reconciliation.workspace
+    state.housekeepingHistory = reconciliation.history
+    return true
 }

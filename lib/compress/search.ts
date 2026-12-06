@@ -1,4 +1,4 @@
-import type { SessionState, WithParts } from "../state"
+import type { CompressionBlock, WithParts } from "../state"
 import { formatBlockRef, parseBoundaryId } from "../message-ids"
 import { isIgnoredUserMessage } from "../messages/query"
 import { filterMessages } from "../messages/shape"
@@ -13,7 +13,10 @@ export async function fetchSessionMessages(client: any, sessionId: string): Prom
     return filterMessages(response?.data || response)
 }
 
-export function buildSearchContext(state: SessionState, rawMessages: WithParts[]): SearchContext {
+export function buildSearchContext(
+    blocks: ReadonlyMap<number, CompressionBlock>,
+    rawMessages: WithParts[],
+): SearchContext {
     const rawMessagesById = new Map<string, WithParts>()
     const rawIndexById = new Map<string, number>()
     for (const msg of rawMessages) {
@@ -28,7 +31,7 @@ export function buildSearchContext(state: SessionState, rawMessages: WithParts[]
     }
 
     const summaryByBlockId = new Map()
-    for (const [blockId, block] of state.prune.messages.blocksById) {
+    for (const [blockId, block] of blocks) {
         if (!block.active) {
             continue
         }
@@ -45,11 +48,11 @@ export function buildSearchContext(state: SessionState, rawMessages: WithParts[]
 
 export function resolveBoundaryIds(
     context: SearchContext,
-    state: SessionState,
+    messageRefs: ReadonlyMap<string, string>,
     startId: string,
     endId: string,
 ): { startReference: BoundaryReference; endReference: BoundaryReference } {
-    const lookup = buildBoundaryLookup(context, state)
+    const lookup = buildBoundaryLookup(context, messageRefs)
     const issues: string[] = []
     const parsedStartId = parseBoundaryId(startId)
     const parsedEndId = parseBoundaryId(endId)
@@ -97,11 +100,12 @@ export function resolveBoundaryIds(
     }
 
     if (!startReference || !endReference) {
-        const missing = !startReference && !endReference
-            ? `both "${parsedStartId.ref}" and "${parsedEndId.ref}"`
-            : !startReference
-                ? `startId "${parsedStartId.ref}"`
-                : `endId "${parsedEndId.ref}"`
+        const missing =
+            !startReference && !endReference
+                ? `both "${parsedStartId.ref}" and "${parsedEndId.ref}"`
+                : !startReference
+                  ? `startId "${parsedStartId.ref}"`
+                  : `endId "${parsedEndId.ref}"`
         throw new Error(
             `Failed to resolve ${missing}. Ensure the IDs are injected and visible in the current conversation context.`,
         )
@@ -162,10 +166,12 @@ export function resolveSelection(
     }
 
     if (messageIds.length === 0) {
-        const startLabel = startReference.messageId
-            ?? (startReference.blockId !== undefined ? `b${startReference.blockId}` : "?")
-        const endLabel = endReference.messageId
-            ?? (endReference.blockId !== undefined ? `b${endReference.blockId}` : "?")
+        const startLabel =
+            startReference.messageId ??
+            (startReference.blockId !== undefined ? `b${startReference.blockId}` : "?")
+        const endLabel =
+            endReference.messageId ??
+            (endReference.blockId !== undefined ? `b${endReference.blockId}` : "?")
         throw new Error(
             `No compressible messages found between ${startLabel} and ${endLabel}. ` +
                 "This range may contain only ignored system messages or already-compressed content. " +
@@ -185,9 +191,10 @@ export function resolveSelection(
 export function resolveAnchorMessageId(startReference: BoundaryReference): string {
     if (startReference.kind === "compressed-block") {
         if (!startReference.anchorMessageId) {
-            const label = startReference.blockId !== undefined
-                ? `b${startReference.blockId}`
-                : "compressed-block"
+            const label =
+                startReference.blockId !== undefined
+                    ? `b${startReference.blockId}`
+                    : "compressed-block"
             throw new Error(
                 `Cannot resolve anchor message for ${label}: block has no anchor message.`,
             )
@@ -205,11 +212,11 @@ export function resolveAnchorMessageId(startReference: BoundaryReference): strin
 
 function buildBoundaryLookup(
     context: SearchContext,
-    state: SessionState,
+    messageRefs: ReadonlyMap<string, string>,
 ): Map<string, BoundaryReference> {
     const lookup = new Map<string, BoundaryReference>()
 
-    for (const [messageRef, messageId] of state.messageIds.byRef) {
+    for (const [messageRef, messageId] of messageRefs) {
         const rawMessage = context.rawMessagesById.get(messageId)
         if (!rawMessage) {
             continue

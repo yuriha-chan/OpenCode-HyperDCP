@@ -1,6 +1,6 @@
 import type { Logger } from "../logger"
 import type { CompressionBlock, PruneMessagesState, SessionState, WithParts } from "../state"
-import { syncCompressionBlocks } from "../messages"
+import { syncCompressionMessageBlocks } from "../messages/sync"
 import { parseBlockRef } from "../message-ids"
 import { getCurrentParams } from "../token-utils"
 import { saveSessionState } from "../state/persistence"
@@ -11,6 +11,12 @@ import {
     type CompressionTarget,
 } from "./compression-targets"
 import type { CommandSendMessage } from "./output"
+import {
+    appendResolvedActivationEdits,
+    commandCompressionMessages,
+    commandTotalPruneTokens,
+    type CommandStaging,
+} from "./staging"
 
 export interface DecompressCommandContext {
     sendMessage: CommandSendMessage
@@ -19,6 +25,7 @@ export interface DecompressCommandContext {
     sessionId: string
     messages: WithParts[]
     args: string[]
+    housekeeping?: CommandStaging
 }
 
 function parseBlockIdArg(arg: string): number | null {
@@ -151,7 +158,7 @@ function formatAvailableBlocksMessage(availableTargets: CompressionTarget[]): st
 }
 
 export async function handleDecompressCommand(ctx: DecompressCommandContext): Promise<void> {
-    const { sendMessage, state, logger, sessionId, messages, args } = ctx
+    const { sendMessage, state, logger, messages, args, housekeeping } = ctx
 
     const params = getCurrentParams(state, messages, logger)
     const targetArg = args[0]
@@ -161,8 +168,8 @@ export async function handleDecompressCommand(ctx: DecompressCommandContext): Pr
         return
     }
 
-    syncCompressionBlocks(state, logger, messages)
-    const messagesState = state.prune.messages
+    const messagesState = await commandCompressionMessages(state, housekeeping)
+    syncCompressionMessageBlocks(messagesState, logger, messages)
 
     if (!targetArg) {
         const availableTargets = getActiveCompressionTargets(messagesState)
@@ -209,7 +216,7 @@ export async function handleDecompressCommand(ctx: DecompressCommandContext): Pr
         block.deactivatedByBlockId = undefined
     }
 
-    syncCompressionBlocks(state, logger, messages)
+    syncCompressionMessageBlocks(messagesState, logger, messages)
 
     let restoredMessageCount = 0
     let restoredTokens = 0
@@ -222,13 +229,19 @@ export async function handleDecompressCommand(ctx: DecompressCommandContext): Pr
         }
     }
 
-    state.stats.totalPruneTokens = Math.max(0, state.stats.totalPruneTokens - restoredTokens)
-
     const reactivatedBlockIds = Array.from(messagesState.activeBlockIds)
         .filter((blockId) => !activeBlockIdsBefore.has(blockId))
         .sort((a, b) => a - b)
 
-    await saveSessionState(state, logger)
+    if (housekeeping) {
+        appendResolvedActivationEdits(housekeeping, messagesState.blocksById.values())
+        const currentTotal = commandTotalPruneTokens(state, housekeeping)
+        const adjustment = Math.max(0, currentTotal - restoredTokens) - currentTotal
+        housekeeping.edits.push({ kind: "change-compression-savings", tokens: adjustment })
+    } else {
+        state.stats.totalPruneTokens = Math.max(0, state.stats.totalPruneTokens - restoredTokens)
+        await saveSessionState(state, logger)
+    }
 
     const message = formatDecompressMessage(
         target,

@@ -1,5 +1,5 @@
 import type { PluginConfig } from "../config"
-import type { SessionState } from "../state"
+import type { PruneMessagesState } from "../state"
 import { parseBoundaryId } from "../message-ids"
 import { isIgnoredUserMessage, isProtectedUserMessage } from "../messages/query"
 import { resolveAnchorMessageId, resolveBoundaryIds, resolveSelection } from "./search"
@@ -158,7 +158,9 @@ function groupSkippedIssues(issues: SkippedIssue[]): string[] {
 export function resolveMessages(
     args: CompressMessageToolArgs,
     searchContext: SearchContext,
-    state: SessionState,
+    messages: PruneMessagesState,
+    messageRefs: ReadonlyMap<string, string>,
+    protectedRefs: ReadonlySet<string>,
     config: PluginConfig,
 ): ResolvedMessageCompressionsResult {
     const issues: SkippedIssue[] = []
@@ -179,7 +181,9 @@ export function resolveMessages(
                     messageId: normalizedMessageId,
                 },
                 searchContext,
-                state,
+                messages,
+                messageRefs,
+                protectedRefs,
                 config,
             )
             seenMessageIds.add(plan.entry.messageId)
@@ -204,7 +208,9 @@ export function resolveMessages(
 function resolveMessage(
     entry: CompressMessageEntry,
     searchContext: SearchContext,
-    state: SessionState,
+    messages: PruneMessagesState,
+    messageRefs: ReadonlyMap<string, string>,
+    protectedRefs: ReadonlySet<string>,
     config: PluginConfig,
 ): ResolvedMessageCompression {
     if (entry.messageId.toUpperCase() === "BLOCKED") {
@@ -221,7 +227,7 @@ function resolveMessage(
         throw new SoftIssue("block-id", entry.messageId, "block ID used")
     }
 
-    const messageId = state.messageIds.byRef.get(parsed.ref)
+    const messageId = messageRefs.get(parsed.ref)
     const rawMessage = messageId ? searchContext.rawMessagesById.get(messageId) : undefined
     if (
         !messageId ||
@@ -234,7 +240,7 @@ function resolveMessage(
 
     const { startReference, endReference } = resolveBoundaryIds(
         searchContext,
-        state,
+        messageRefs,
         parsed.ref,
         parsed.ref,
     )
@@ -256,11 +262,11 @@ function resolveMessage(
         throw new SoftIssue("protected", parsed.ref, "protected message")
     }
 
-    if (state.protectedRefs.has(parsed.ref)) {
+    if (protectedRefs.has(parsed.ref)) {
         throw new SoftIssue("protected", parsed.ref, "protected message")
     }
 
-    const pruneEntry = state.prune.messages.byMessageId.get(messageId)
+    const pruneEntry = messages.byMessageId.get(messageId)
     if (pruneEntry && pruneEntry.activeBlockIds.length > 0) {
         throw new SoftIssue("already-compressed", parsed.ref, "already compressed")
     }

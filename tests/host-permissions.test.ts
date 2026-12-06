@@ -7,11 +7,16 @@ import test, { type TestContext } from "node:test"
 import server from "../index"
 import v2ServerDefinition from "../server"
 import { getSessionFilePath } from "../lib/paths"
-import { readHousekeepingDraft } from "../lib/state/housekeeping-draft-store"
 import type { SkillContext, WithParts } from "../lib/state"
 import { RECALL_COMPRESSED, RECALL_FORMAT_EXTENSION } from "../lib/prompts/recall"
 import { createSkillExecuteAfterHandler } from "../lib/skills"
 import { HOUSEKEEPING_ENTRY_WITHOUT_COMPRESSION } from "../lib/housekeeping/history"
+import {
+    createHousekeepingRepository,
+    type HousekeepingEpisodeRef,
+} from "../lib/housekeeping/repository"
+import { readStagedBlock, readStagedBlocks } from "../lib/housekeeping/reads"
+import type { WorkingBlock } from "../lib/housekeeping/staging-block"
 import { wrapCompressedSummary } from "../lib/summary-text"
 import {
     commitBlock,
@@ -883,15 +888,15 @@ for (const mode of ["message", "range"] as const) {
         const result = await v2Harness.execute("compress", input, { messageID: "msg_wiring_compress", callID: "call_wiring_compress" })
         assert.match(result, /Staged/)
         const persisted = JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8"))
-        const draft = await readHousekeepingDraft(h.sessionID, persisted.housekeeping.draftRef)
-        const blocks = [...draft.prune.messages.blocksById.values()]
+        const { entry, staging } = await loadActiveHousekeeping(h.sessionID)
+        const blocks = [...(await readStagedBlocks(entry, staging)).values()]
         assert.equal(blocks.length, 1)
-        assert.deepEqual(blocks[0]!.effectiveMessageIds, mode === "message"
+        assert.deepEqual(blocks[0]!.block.effectiveMessageIds, mode === "message"
             ? ["msg_source_2"] : ["msg_source_1", "msg_source_2"])
-        assert.match(JSON.stringify(blocks[0]), /The parser accepts empty records\./)
-        assert.equal(blocks[0]!.compressMessageId, "msg_wiring_compress")
-        assert.equal(blocks[0]!.compressCallId, "call_wiring_compress")
-        assert.equal(persisted.housekeeping.operationRecords.at(-1).callId, "call_wiring_compress")
+        assert.match(JSON.stringify(blocks[0]!.block), /The parser accepts empty records\./)
+        assert.equal(blocks[0]!.block.compressMessageId, "msg_wiring_compress")
+        assert.equal(blocks[0]!.block.compressCallId, "call_wiring_compress")
+        assert.equal(staging.operations.at(-1)?.callId, "call_wiring_compress")
         assert.ok(v2Harness.progress.mock.calls.some((call) => typeof call.arguments[0]?.title === "string"))
         assert.equal(Object.keys(persisted.prune.messages.blocksById).length, 0)
     })
@@ -1757,8 +1762,12 @@ test("v2 read returns the staged memo from an active checkpoint and repeats unch
         { action: "append", textItems: ["Staged memo."] },
         { messageID: `msg_edit_${suffix}`, callID: `call_edit_${suffix}` },
     )
-    const transaction = h.ctx.state.housekeeping
-    assert.ok(transaction)
+    const workspace = h.ctx.state.housekeeping
+    assert.ok(workspace)
+    const episode = h.ctx.state.housekeepingHistory.find(
+        (entry) => entry.id === workspace.reference.episodeId,
+    )
+    assert.ok(episode, "v2 housekeeping history must include the active entry")
     const contextMessages = toV2History(h.history)
     const entryCall = contextMessages
         .flatMap((message) => (message.type === "assistant" ? message.content : []))
@@ -1766,7 +1775,7 @@ test("v2 read returns the staged memo from an active checkpoint and repeats unch
             (part: any) =>
                 part.type === "tool" &&
                 part.name === "enter_housekeeping" &&
-                part.id === transaction.entryCallId,
+                part.id === episode.entryCallId,
         )
     assert.ok(entryCall, "v2 history must include the active entry call")
 
@@ -7411,13 +7420,20 @@ async function persistedBlockById(sessionID: string, blockId = 1): Promise<any> 
     return fixture?.prune?.messages?.blocksById?.[blockId]
 }
 
-async function persistedActiveDraftBlock(sessionID: string, blockId = 1): Promise<any> {
+async function loadActiveHousekeeping(sessionID: string) {
     const fixture = JSON.parse(await readFile(getSessionFilePath(sessionID), "utf-8")) as any
-    const ref = fixture?.housekeeping?.draftRef
-    assert.ok(ref, "expected an active housekeeping draft")
-    const draft = await readHousekeepingDraft(sessionID, ref)
-    const block = draft.prune.messages.blocksById.get(blockId)
-    assert.ok(block, `expected draft block ${blockId}`)
+    const reference = fixture?.housekeeping as HousekeepingEpisodeRef | undefined
+    assert.ok(reference, "expected an active housekeeping reference")
+    const repository = createHousekeepingRepository()
+    const entry = await repository.readEntry(sessionID, reference.episodeId, reference.entry)
+    const staging = await repository.readCheckpoint(sessionID, reference)
+    return { entry, staging }
+}
+
+async function blockWithStagedChanges(sessionID: string, blockId = 1): Promise<WorkingBlock> {
+    const { entry, staging } = await loadActiveHousekeeping(sessionID)
+    const block = await readStagedBlock(entry, staging, blockId)
+    assert.ok(block, `expected staged block ${blockId}`)
     return block
 }
 
@@ -7507,9 +7523,9 @@ test("v2 expand_block registers the shared schema, description, codemode and res
         result,
         "Expanded block 1 range to m0003. Use edit_summary or append_summary to update its summary. Complete all intended compression and edits across every affected block before calling leave_housekeeping once for the whole maintenance pass.",
     )
-    const draft = await persistedActiveDraftBlock(h.sessionID)
-    assert.equal(draft.endId, "m0003")
-    assert.ok(draft.effectiveMessageIds.includes("msg_source_3"))
+    const draft = await blockWithStagedChanges(h.sessionID)
+    assert.equal(draft.block.endId, "m0003")
+    assert.ok(draft.block.effectiveMessageIds.includes("msg_source_3"))
 })
 
 test("v2 expand_block accumulates distinct draft coverage while committed coverage and end stay unchanged", async (t) => {
@@ -7527,11 +7543,11 @@ test("v2 expand_block accumulates distinct draft coverage while committed covera
             created: 20,
         },
     )
-    const firstDraft = await persistedActiveDraftBlock(h.sessionID)
-    assert.equal(firstDraft.endId, "m0003")
-    assert.ok(firstDraft.effectiveMessageIds.includes("msg_source_3"))
-    assert.equal(firstDraft.effectiveMessageIds.includes("msg_source_4"), false)
-    assert.deepEqual([...firstDraft.pendingExpandedMessageIds].sort(), ["msg_source_3"])
+    const firstDraft = await blockWithStagedChanges(h.sessionID)
+    assert.equal(firstDraft.block.endId, "m0003")
+    assert.ok(firstDraft.block.effectiveMessageIds.includes("msg_source_3"))
+    assert.equal(firstDraft.block.effectiveMessageIds.includes("msg_source_4"), false)
+    assert.deepEqual([...firstDraft.addedMessageIds].sort(), ["msg_source_3"])
     assert.equal((await persistedBlockById(h.sessionID))?.endId, committedBefore?.endId)
     assert.deepEqual(
         (await persistedBlockById(h.sessionID))?.effectiveMessageIds,
@@ -7548,17 +7564,17 @@ test("v2 expand_block accumulates distinct draft coverage while committed covera
             created: 30,
         },
     )
-    const secondDraft = await persistedActiveDraftBlock(h.sessionID)
-    assert.equal(secondDraft.endId, "m0004")
+    const secondDraft = await blockWithStagedChanges(h.sessionID)
+    assert.equal(secondDraft.block.endId, "m0004")
     for (const messageId of ["msg_source_1", "msg_source_2", "msg_source_3", "msg_source_4"]) {
-        assert.ok(secondDraft.effectiveMessageIds.includes(messageId))
+        assert.ok(secondDraft.block.effectiveMessageIds.includes(messageId))
     }
     assert.equal(
-        new Set(secondDraft.effectiveMessageIds).size,
-        secondDraft.effectiveMessageIds.length,
+        new Set(secondDraft.block.effectiveMessageIds).size,
+        secondDraft.block.effectiveMessageIds.length,
     )
     assert.deepEqual(
-        [...secondDraft.pendingExpandedMessageIds].sort(),
+        [...secondDraft.addedMessageIds].sort(),
         ["msg_source_3", "msg_source_4"],
     )
     assert.equal((await persistedBlockById(h.sessionID))?.endId, committedBefore?.endId)
@@ -7682,15 +7698,15 @@ test("v2 expand_block retries the same message and call without reapplying a dif
             created: 30,
         },
     )
-    const afterDistinct = await persistedActiveDraftBlock(h.sessionID)
-    assert.equal(afterDistinct.endId, "m0004")
-    assert.ok(afterDistinct.effectiveMessageIds.includes("msg_source_4"))
+    const afterDistinct = await blockWithStagedChanges(h.sessionID)
+    assert.equal(afterDistinct.block.endId, "m0004")
+    assert.ok(afterDistinct.block.effectiveMessageIds.includes("msg_source_4"))
 
     assert.equal(
         await v2Harness.execute("expand_block", { blockId: 1, endId: "m0004" }, retry),
         firstResult,
     )
-    assert.deepEqual(await persistedActiveDraftBlock(h.sessionID), afterDistinct)
+    assert.deepEqual(await blockWithStagedChanges(h.sessionID), afterDistinct)
 
     const fresh = await createV2Harness(t, {
         root: h.root,
@@ -7701,7 +7717,7 @@ test("v2 expand_block retries the same message and call without reapplying a dif
         await fresh.execute("expand_block", { blockId: 1, endId: "m0003" }, retry),
         firstResult,
     )
-    assert.deepEqual(await persistedActiveDraftBlock(h.sessionID), afterDistinct)
+    assert.deepEqual(await blockWithStagedChanges(h.sessionID), afterDistinct)
 })
 
 test("v2 expand_block requires an active housekeeping transaction and then recovers", async (t) => {
@@ -7751,7 +7767,7 @@ test("v2 expand_block requires an active housekeeping transaction and then recov
             callID: "call_native_expand_recovery_expand",
         },
     )
-    assert.equal((await persistedActiveDraftBlock(h.sessionID)).endId, "m0003")
+    assert.equal((await blockWithStagedChanges(h.sessionID)).block.endId, "m0003")
 })
 
 for (const { name, args, error } of [
@@ -7794,7 +7810,7 @@ for (const { name, args, error } of [
                 created: 20,
             },
         )
-        const draftBefore = await persistedActiveDraftBlock(h.sessionID)
+        const draftBefore = await blockWithStagedChanges(h.sessionID)
         const committedBefore = await persistedBlockById(h.sessionID)
         const versionsBefore = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
 
@@ -7805,7 +7821,7 @@ for (const { name, args, error } of [
             }),
             error,
         )
-        assert.deepEqual(await persistedActiveDraftBlock(h.sessionID), draftBefore)
+        assert.deepEqual(await blockWithStagedChanges(h.sessionID), draftBefore)
         assert.deepEqual(await persistedBlockById(h.sessionID), committedBefore)
         assert.equal(await v2Harness.execute("fetch_summary_versions", { blockId: 1 }), versionsBefore)
 
@@ -7864,8 +7880,8 @@ test("v2 expand_block rejects overlap with another committed active block and pr
             callID: "call_native_expand_overlap_append",
         },
     )
-    const firstDraftBefore = await persistedActiveDraftBlock(h.sessionID, 1)
-    const secondDraftBefore = await persistedActiveDraftBlock(h.sessionID, 2)
+    const firstDraftBefore = await blockWithStagedChanges(h.sessionID, 1)
+    const secondDraftBefore = await blockWithStagedChanges(h.sessionID, 2)
     const firstCommittedBefore = await persistedBlockById(h.sessionID, 1)
     const secondCommittedBefore = await persistedBlockById(h.sessionID, 2)
 
@@ -7880,8 +7896,8 @@ test("v2 expand_block rejects overlap with another committed active block and pr
         ),
         /overlap/i,
     )
-    assert.deepEqual(await persistedActiveDraftBlock(h.sessionID, 1), firstDraftBefore)
-    assert.deepEqual(await persistedActiveDraftBlock(h.sessionID, 2), secondDraftBefore)
+    assert.deepEqual(await blockWithStagedChanges(h.sessionID, 1), firstDraftBefore)
+    assert.deepEqual(await blockWithStagedChanges(h.sessionID, 2), secondDraftBefore)
     assert.deepEqual(await persistedBlockById(h.sessionID, 1), firstCommittedBefore)
     assert.deepEqual(await persistedBlockById(h.sessionID, 2), secondCommittedBefore)
 
@@ -7922,12 +7938,12 @@ test("v2 expand_block preserves existing covered IDs when the endpoint moves ear
             callID: "call_native_expand_earlier",
         },
     )
-    const draft = await persistedActiveDraftBlock(h.sessionID)
-    assert.equal(draft.endId, "m0002")
+    const draft = await blockWithStagedChanges(h.sessionID)
+    assert.equal(draft.block.endId, "m0002")
     for (const messageId of ["msg_source_1", "msg_source_2", "msg_source_3", "msg_source_4"]) {
-        assert.ok(draft.effectiveMessageIds.includes(messageId))
+        assert.ok(draft.block.effectiveMessageIds.includes(messageId))
     }
-    assert.deepEqual(draft.pendingExpandedMessageIds ?? [], [])
+    assert.deepEqual(draft.addedMessageIds, [])
     assert.equal((await persistedBlockById(h.sessionID))?.endId, "m0004")
 
     const leave = {
@@ -8021,14 +8037,14 @@ test("v2 expand_block keeps two sessions' draft coverage isolated in one setup",
         },
     )
 
-    const firstDraft = await persistedActiveDraftBlock(first.sessionID)
-    const secondDraft = await persistedActiveDraftBlock(second.sessionID)
-    assert.equal(firstDraft.endId, "m0003")
-    assert.ok(firstDraft.effectiveMessageIds.includes("msg_source_3"))
-    assert.equal(firstDraft.effectiveMessageIds.includes("msg_source_4"), false)
-    assert.equal(secondDraft.endId, "m0004")
-    assert.ok(secondDraft.effectiveMessageIds.includes("msg_source_4"))
-    assert.equal(secondDraft.effectiveMessageIds.includes("msg_source_3"), true)
+    const firstDraft = await blockWithStagedChanges(first.sessionID)
+    const secondDraft = await blockWithStagedChanges(second.sessionID)
+    assert.equal(firstDraft.block.endId, "m0003")
+    assert.ok(firstDraft.block.effectiveMessageIds.includes("msg_source_3"))
+    assert.equal(firstDraft.block.effectiveMessageIds.includes("msg_source_4"), false)
+    assert.equal(secondDraft.block.endId, "m0004")
+    assert.ok(secondDraft.block.effectiveMessageIds.includes("msg_source_4"))
+    assert.equal(secondDraft.block.effectiveMessageIds.includes("msg_source_3"), true)
 
     const firstLeave = {
         messageID: "msg_native_expand_isolated_first_leave",
@@ -8161,7 +8177,7 @@ test("v2 expand_block follows the subagent policy", async (t) => {
             callID: "call_native_expand_subagent_allowed",
         },
     )
-    assert.equal((await persistedActiveDraftBlock(h.sessionID)).endId, "m0003")
+    assert.equal((await blockWithStagedChanges(h.sessionID)).block.endId, "m0003")
 })
 
 test("v2 expand_block is omitted by DCP deny and disabled setup with an allow control", async (t) => {
@@ -8327,8 +8343,8 @@ async function enterV2RecallTransaction(
 }
 
 async function persistedHousekeepingOperationCount(sessionID: string): Promise<number> {
-    const fixture = JSON.parse(await readFile(getSessionFilePath(sessionID), "utf-8")) as any
-    return fixture?.housekeeping?.operationRecords?.length ?? 0
+    const { staging } = await loadActiveHousekeeping(sessionID)
+    return staging.operations.length
 }
 
 test("v2 recall_compressed registers the shared schema, runtime description, codemode and result", async (t) => {
@@ -8785,8 +8801,8 @@ test("v2 recall sees active expanded draft coverage without changing committed c
         "msg_recall_1",
         "msg_recall_2",
     ])
-    const draftBefore = await persistedActiveDraftBlock(h.sessionID, 1)
-    assert.equal(draftBefore.endId, "m0003")
+    const draftBefore = await blockWithStagedChanges(h.sessionID, 1)
+    assert.equal(draftBefore.block.endId, "m0003")
     const operationsBefore = await persistedHousekeepingOperationCount(h.sessionID)
     assert.ok(operationsBefore > 0)
 
@@ -8811,7 +8827,7 @@ test("v2 recall sees active expanded draft coverage without changing committed c
     assert.match(recalled, /RECALL_OUTSIDE_MARKER/)
 
     assert.equal(await persistedHousekeepingOperationCount(h.sessionID), operationsBefore)
-    assert.deepEqual(await persistedActiveDraftBlock(h.sessionID, 1), draftBefore)
+    assert.deepEqual(await blockWithStagedChanges(h.sessionID, 1), draftBefore)
     assert.deepEqual(await persistedBlockById(h.sessionID, 1), committedBefore)
 })
 

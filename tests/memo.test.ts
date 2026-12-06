@@ -1,6 +1,54 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { editMemo, parseMemo, renderMemo, validateMemo, type Memo } from "../lib/memo"
+import {
+    applyMemoEdits,
+    editMemo,
+    parseMemo,
+    renderMemo,
+    validateMemo,
+    type Memo,
+    type MemoEdit,
+} from "../lib/memo"
+import { readWorkingMemo, type HousekeepingMemoEdit } from "../lib/housekeeping/staging-memo"
+
+test("memo edit batches apply accepted edits in order without changing their inputs", () => {
+    const memo: Memo = ["Committed"]
+    const edits: MemoEdit[] = [
+        { type: "append", content: "Alpha" },
+        { type: "append", content: "Beta" },
+        { type: "remove", path: "//Alpha" },
+    ]
+    const before = structuredClone(edits)
+    const result = applyMemoEdits(memo, edits)
+    assert.equal(renderMemo(result.memo), "Committed\nBeta")
+    assert.deepEqual(result.warnings, [])
+    assert.equal(renderMemo(memo), "Committed")
+    assert.deepEqual(edits, before)
+})
+
+test("a rejected memo edit batch does not publish its earlier edits", () => {
+    const memo: Memo = ["Committed"]
+    assert.throws(
+        () => applyMemoEdits(memo, [
+            { type: "append", content: "Alpha" },
+            { type: "append", content: "Committed" },
+        ]),
+        /duplicate/i,
+    )
+    assert.equal(renderMemo(memo), "Committed")
+})
+
+test("memo edit batches support an empty sequence and clearing then filling a topic", () => {
+    const memo: Memo = [{ topic: "Plan", items: ["Committed"] }]
+    assert.deepEqual(applyMemoEdits(memo, []), { memo, warnings: [] })
+    const result = applyMemoEdits(memo, [
+        { type: "clear", path: "Plan" },
+        { type: "append", content: "Replacement", parent: "Plan" },
+    ])
+    assert.equal(renderMemo(result.memo), "# Plan\nReplacement")
+    assert.deepEqual(result.warnings, [])
+    assert.equal(renderMemo(memo), "# Plan\nCommitted")
+})
 
 type EditResult = { memo: Memo; warnings: string[] }
 
@@ -566,4 +614,73 @@ test("validates canonical persisted trees and rejects strings after topics", () 
             { topic: "B", items: ["same"] },
         ]),
     )
+})
+
+test("reads a working memo by applying edit, replace and edit operations in order against the entry memo", async (t) => {
+    const baseline: Memo = parseMemo("Committed")
+    const replacement: Memo = parseMemo("Replacement")
+    const alpha: MemoEdit = { type: "append", content: "Alpha" }
+    const beta: MemoEdit = { type: "append", content: "Beta" }
+    const baselineSnapshot = structuredClone(baseline)
+    const replacementSnapshot = structuredClone(replacement)
+    const alphaSnapshot = structuredClone(alpha)
+    const betaSnapshot = structuredClone(beta)
+    const readEntryMemo = t.mock.fn(async () => baseline)
+    const edits: HousekeepingMemoEdit[] = [
+        { kind: "edit-memo", edits: [alpha] },
+        { kind: "replace-memo", memo: replacement },
+        { kind: "edit-memo", edits: [beta] },
+    ]
+
+    const first = await readWorkingMemo(readEntryMemo, edits)
+    assert.ok(first)
+    assert.equal(renderMemo(first), "Replacement\nBeta")
+    assert.equal(readEntryMemo.mock.callCount(), 1)
+    const firstSnapshot = structuredClone(first)
+
+    const second = await readWorkingMemo(readEntryMemo, edits)
+    assert.ok(second)
+    assert.equal(renderMemo(second), "Replacement\nBeta")
+    assert.deepEqual(second, firstSnapshot)
+    assert.deepEqual(first, firstSnapshot)
+    assert.equal(readEntryMemo.mock.callCount(), 2)
+
+    assert.deepEqual(baseline, baselineSnapshot)
+    assert.deepEqual(replacement, replacementSnapshot)
+    assert.deepEqual(alpha, alphaSnapshot)
+    assert.deepEqual(beta, betaSnapshot)
+})
+
+test("reads a working memo by replacing todo status then appending under a topic", async (t) => {
+    const baseline: Memo = parseMemo("# Plan\nOriginal")
+    const todos = [{ content: "Inspect parser", status: "pending" }]
+    const baselineSnapshot = structuredClone(baseline)
+    const todosSnapshot = structuredClone(todos)
+    const readEntryMemo = t.mock.fn(async () => baseline)
+    const edits: HousekeepingMemoEdit[] = [
+        { kind: "replace-todo-status", todos },
+        { kind: "edit-memo", edits: [{ type: "append", content: "Follow-up", parent: "Plan" }] },
+    ]
+
+    const result = await readWorkingMemo(readEntryMemo, edits)
+    assert.ok(result)
+    assert.equal(
+        renderMemo(result),
+        "# Plan\nOriginal\nFollow-up\n# Todo status\n" + JSON.stringify(todos),
+    )
+    assert.deepEqual(baseline, baselineSnapshot)
+    assert.deepEqual(todos, todosSnapshot)
+})
+
+test("propagates an entry baseline read rejection instead of falling back to an empty or current memo", async () => {
+    const readEntryMemo = async () => {
+        throw new Error("Entry baseline unavailable")
+    }
+    await assert.rejects(
+        readWorkingMemo(readEntryMemo, [
+            { kind: "edit-memo", edits: [{ type: "append", content: "Alpha" }] },
+        ]),
+        /Entry baseline unavailable/,
+    )
+    assert.equal(await readWorkingMemo(async () => null, []), null)
 })

@@ -2,9 +2,10 @@ import { tool } from "@opencode-ai/plugin"
 import type { ToolContext } from "./compress/types"
 import type { SessionState } from "./state"
 import type { CompressionBlock } from "./state/types"
-import { draftState } from "./housekeeping/state"
 import { loadAndReconcileSession } from "./housekeeping/state"
 import { withSessionCoordinator } from "./housekeeping/coordinator"
+import { readHousekeepingEntry, readStagedBlock } from "./housekeeping/reads"
+import type { HousekeepingRepository } from "./housekeeping/repository"
 import { summaryDocument } from "./summary-text"
 
 export const FETCH_SUMMARY_VERSIONS_DESCRIPTION = `Fetch all summary versions for a compressed block.
@@ -26,6 +27,12 @@ export interface FetchSummaryVersionsInput {
 interface FetchSummaryVersionsContext {
     state: SessionState
     refreshSession(sessionID: string): Promise<unknown>
+    housekeepingRepository?: HousekeepingRepository
+}
+
+interface SummaryVersionView {
+    block: CompressionBlock
+    pendingDocument: string | undefined
 }
 
 function versionLabel(block: CompressionBlock, idx: number): string {
@@ -68,9 +75,19 @@ export async function fetchSummaryVersions(
 ): Promise<string> {
     return withSessionCoordinator(context.state, async () => {
         await context.refreshSession(sessionID)
-        const state = context.state.housekeeping ? await draftState(context.state) : context.state
-        const block = state.prune.messages.blocksById.get(input.blockId)
-        if (!block) throw new Error(`Block ${input.blockId} not found.`)
+        const workspace = context.state.housekeeping
+        let view: SummaryVersionView
+        if (workspace) {
+            const entry = await readHousekeepingEntry(context.state, context.housekeepingRepository)
+            const working = await readStagedBlock(entry, workspace.staging, input.blockId)
+            if (!working) throw new Error(`Block ${input.blockId} not found.`)
+            view = { block: working.block, pendingDocument: working.pendingDocument }
+        } else {
+            const block = context.state.prune.messages.blocksById.get(input.blockId)
+            if (!block) throw new Error(`Block ${input.blockId} not found.`)
+            view = { block, pendingDocument: block.pendingEditBuffer }
+        }
+        const { block } = view
 
         // If version specified, return full text of that version
         if (input.version !== undefined) {
@@ -101,8 +118,8 @@ export async function fetchSummaryVersions(
             lines.push(`  ${describeVersion(block, vIdx)}${active}`)
         }
 
-        if (block.pendingEditBuffer !== undefined) {
-            const document = summaryDocument(block.pendingEditBuffer)
+        if (view.pendingDocument !== undefined) {
+            const document = summaryDocument(view.pendingDocument)
             const preview = document.length > 120 ? document.slice(0, 120) + "..." : document
             lines.push("")
             lines.push(`Pending edit buffer (${document.length} chars):`)
@@ -132,6 +149,7 @@ export function createFetchSummaryVersionsTool(ctx: ToolContext): ReturnType<typ
                 {
                     state: ctx.state,
                     refreshSession: (sessionID) => loadAndReconcileSession(ctx, sessionID),
+                    housekeepingRepository: ctx.housekeepingRepository,
                 },
                 toolContext.sessionID,
                 input,

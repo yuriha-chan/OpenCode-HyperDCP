@@ -6,6 +6,7 @@ import { getCurrentParams } from "../token-utils"
 import { parseBlockIdArg } from "./edit"
 import type { CommandSendMessage } from "./output"
 import { summaryDocument } from "../summary-text"
+import { commandCompressionMessages, type CommandStaging } from "./staging"
 
 export interface EditFileCommandContext {
     sendMessage: CommandSendMessage
@@ -14,10 +15,11 @@ export interface EditFileCommandContext {
     sessionId: string
     messages: WithParts[]
     args: string[]
+    housekeeping?: CommandStaging
 }
 
 export async function handleEditFileCommand(ctx: EditFileCommandContext): Promise<void> {
-    const { sendMessage, state, logger, sessionId, messages, args } = ctx
+    const { sendMessage, state, logger, messages, args, housekeeping } = ctx
 
     const params = getCurrentParams(state, messages, logger)
 
@@ -38,7 +40,8 @@ export async function handleEditFileCommand(ctx: EditFileCommandContext): Promis
         return
     }
 
-    const block = state.prune.messages.blocksById.get(targetBlockId)
+    const messagesState = await commandCompressionMessages(state, housekeeping)
+    const block = messagesState.blocksById.get(targetBlockId)
     if (!block) {
         await sendMessage(`Compression ${targetBlockId} does not exist.`, params)
         return
@@ -58,22 +61,34 @@ export async function handleEditFileCommand(ctx: EditFileCommandContext): Promis
         return
     }
 
-    if (!Array.isArray(block.summaryVersions)) {
-        block.summaryVersions = []
+    let versionIndex: number
+    if (housekeeping) {
+        const versions = Array.isArray(block.summaryVersions) ? block.summaryVersions : []
+        versionIndex = versions.length + 2
+        housekeeping.edits.push({
+            kind: "add-summary-version",
+            blockId: targetBlockId,
+            document: trimmed,
+        })
+    } else {
+        if (!Array.isArray(block.summaryVersions)) {
+            block.summaryVersions = []
+        }
+
+        block.summaryVersions.push(trimmed)
+        block.activeVersionIndex = block.summaryVersions.length + 1
+        versionIndex = block.activeVersionIndex
+
+        await saveSessionState(state, logger)
     }
 
-    block.summaryVersions.push(trimmed)
-    block.activeVersionIndex = block.summaryVersions.length + 1
-
-    await saveSessionState(state, logger)
-
     await sendMessage(
-        `Updated compression ${targetBlockId} summary (v${block.activeVersionIndex} now active).`,
+        `Updated compression ${targetBlockId} summary (v${versionIndex} now active).`,
         params,
     )
 
     logger.info("Edit-file command completed", {
         targetBlockId,
-        versionIndex: block.activeVersionIndex,
+        versionIndex,
     })
 }

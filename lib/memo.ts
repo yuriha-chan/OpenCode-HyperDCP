@@ -7,6 +7,30 @@ export type MemoEdit =
     | { type: "remove"; path: string }
     | { type: "clear"; path?: string }
 
+export function applyMemoEdits(
+    memo: Memo,
+    edits: readonly MemoEdit[],
+): { memo: Memo; warnings: string[] } {
+    const warnings: string[] = []
+    for (const edit of edits) {
+        const result = editMemo(memo, edit)
+        memo = result.memo
+        warnings.push(...result.warnings)
+    }
+    return { memo, warnings }
+}
+
+export function replaceTodoStatus(memo: Memo | null, todos: unknown[]): Memo {
+    const updated = structuredClone(memo ?? [])
+    const topicIndex = updated.findIndex(
+        (item) => typeof item !== "string" && item.topic === "Todo status",
+    )
+    const section = { topic: "Todo status", items: todos.length ? [JSON.stringify(todos)] : [] }
+    if (topicIndex < 0) updated.push(section)
+    else updated[topicIndex] = section
+    return updated
+}
+
 const MAX_DEPTH = 6
 
 function isSection(value: unknown): value is MemoSection {

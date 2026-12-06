@@ -9,6 +9,7 @@ import {
     visibleText,
     type HousekeepingHarness,
 } from "./helpers/housekeeping"
+import { readWorkingBlock, type HousekeepingBlockEdit } from "../lib/housekeeping/staging-block"
 
 async function contextText(h: HousekeepingHarness): Promise<string> {
     return visibleText(
@@ -292,4 +293,311 @@ test("expand_block rejects overlap with a committed block without publishing pri
     assert.match(await contextText(h), /Parser findings\. Retained pending detail\./)
     assert.match(await contextText(h), /Documented API findings\./)
     h.assertSessionReads()
+})
+
+test("semantic working block interprets ordered document edits and ignores unrelated blocks", async (t) => {
+    const h = await createHousekeepingHarness(t)
+    await commitBlock(h)
+    const committed = h.ctx.state.prune.messages.blocksById.get(1)
+    assert.ok(committed)
+    const committedSnapshot = structuredClone(committed)
+    const baseline = structuredClone(committed)
+    const baselineSnapshot = structuredClone(baseline)
+    const readEntryBlock = t.mock.fn(async () => baseline)
+    const edits: HousekeepingBlockEdit[] = [
+        { kind: "append-summary", blockId: 1, text: " Alpha" },
+        { kind: "replace-summary", blockId: 1, document: "Resolved document." },
+        { kind: "append-summary", blockId: 1, text: " Beta" },
+        { kind: "append-summary", blockId: 99, text: " Ignored." },
+        { kind: "set-activation", blockId: 99, active: false, deactivatedByUser: true },
+    ]
+    const editsSnapshot = structuredClone(edits)
+
+    const first = await readWorkingBlock(readEntryBlock, edits, 1)
+    assert.ok(first)
+    assert.equal(first.document, "Resolved document. Beta")
+    assert.equal(first.pendingDocument, "Resolved document. Beta")
+    assert.deepEqual(first.block.summaryVersions, [])
+    assert.equal(first.block.activeVersionIndex, 1)
+    assert.equal(first.block.summary, baseline.summary)
+    assert.equal(readEntryBlock.mock.callCount(), 1)
+
+    const second = await readWorkingBlock(readEntryBlock, edits, 1)
+    assert.deepEqual(second, first)
+    assert.equal(readEntryBlock.mock.callCount(), 2)
+    assert.deepEqual(baseline, baselineSnapshot)
+    assert.deepEqual(edits, editsSnapshot)
+    assert.deepEqual(h.ctx.state.prune.messages.blocksById.get(1), committedSnapshot)
+})
+
+test("semantic working block materializes pending summaries before rewrite without finalizing on read", async (t) => {
+    const h = await createHousekeepingHarness(t)
+    await commitBlock(h)
+    const committed = h.ctx.state.prune.messages.blocksById.get(1)
+    assert.ok(committed)
+    const baseline = structuredClone(committed)
+    const baselineSnapshot = structuredClone(baseline)
+    const readEntryBlock = t.mock.fn(async () => baseline)
+    const edits: HousekeepingBlockEdit[] = [
+        { kind: "append-summary", blockId: 1, text: " Added." },
+        { kind: "rewrite-summary", blockId: 1, document: " Replacement. " },
+        { kind: "append-summary", blockId: 1, text: " Tail." },
+    ]
+    const editsSnapshot = structuredClone(edits)
+
+    const working = await readWorkingBlock(readEntryBlock, edits, 1)
+    assert.ok(working)
+    assert.deepEqual(working.block.summaryVersions, ["Parser findings. Added.", "Replacement."])
+    assert.equal(working.block.activeVersionIndex, 3)
+    assert.equal(working.document, "Replacement. Tail.")
+    assert.equal(working.pendingDocument, "Replacement. Tail.")
+    assert.equal(readEntryBlock.mock.callCount(), 1)
+    assert.deepEqual(baseline, baselineSnapshot)
+    assert.deepEqual(edits, editsSnapshot)
+})
+
+test("semantic working block selection materializes pending text and rejects invalid versions", async (t) => {
+    const h = await createHousekeepingHarness(t)
+    await commitBlock(h)
+    const committed = h.ctx.state.prune.messages.blocksById.get(1)
+    assert.ok(committed)
+    const baseline = structuredClone(committed)
+    const baselineSnapshot = structuredClone(baseline)
+    const readEntryBlock = t.mock.fn(async () => baseline)
+
+    await assert.rejects(
+        readWorkingBlock(
+            readEntryBlock,
+            [
+                { kind: "append-summary", blockId: 1, text: " Added." },
+                { kind: "select-version", blockId: 1, version: 99 },
+            ],
+            1,
+        ),
+        /does not exist/,
+    )
+    assert.deepEqual(baseline, baselineSnapshot)
+
+    await assert.rejects(
+        readWorkingBlock(
+            readEntryBlock,
+            [
+                { kind: "select-version", blockId: 1, version: 0 },
+                { kind: "append-summary", blockId: 1, text: "   " },
+                { kind: "select-version", blockId: 1, version: 0 },
+            ],
+            1,
+        ),
+        /Summary buffer is empty after trimming/,
+    )
+    assert.deepEqual(baseline, baselineSnapshot)
+
+    const working = await readWorkingBlock(
+        readEntryBlock,
+        [
+            { kind: "append-summary", blockId: 1, text: " Added." },
+            { kind: "select-version", blockId: 1, version: 2 },
+        ],
+        1,
+    )
+    assert.ok(working)
+    assert.deepEqual(working.block.summaryVersions, ["Parser findings. Added."])
+    assert.equal(working.block.activeVersionIndex, 2)
+    assert.equal(working.pendingDocument, undefined)
+    assert.equal(working.document, "Parser findings. Added.")
+    assert.deepEqual(baseline, baselineSnapshot)
+})
+
+test("semantic working block accumulates coverage and applies activation without discarding earlier endpoints", async (t) => {
+    const h = await createHousekeepingHarness(t)
+    await commitBlock(h)
+    const committed = h.ctx.state.prune.messages.blocksById.get(1)
+    assert.ok(committed)
+    const baseline = structuredClone(committed)
+    const baselineSnapshot = structuredClone(baseline)
+    const readEntryBlock = t.mock.fn(async () => baseline)
+    const edits: HousekeepingBlockEdit[] = [
+        {
+            kind: "expand-coverage",
+            blockId: 1,
+            endId: "m0004",
+            messageIds: ["source-3", "source-4", "source-3"],
+        },
+        { kind: "expand-coverage", blockId: 1, endId: "m0002", messageIds: [] },
+        {
+            kind: "set-activation",
+            blockId: 1,
+            active: false,
+            deactivatedByUser: true,
+            deactivatedAt: 456,
+        },
+    ]
+    const editsSnapshot = structuredClone(edits)
+
+    const working = await readWorkingBlock(readEntryBlock, edits, 1)
+    assert.ok(working)
+    assert.equal(working.block.endId, "m0002")
+    assert.equal(working.block.active, false)
+    assert.equal(working.block.deactivatedByUser, true)
+    assert.equal(working.block.deactivatedAt, 456)
+    assert.deepEqual([...working.block.effectiveMessageIds].sort(), [
+        "source-1",
+        "source-2",
+        "source-3",
+        "source-4",
+    ])
+    assert.deepEqual(working.addedMessageIds, ["source-3", "source-4"])
+    assert.deepEqual(working.block.summaryVersions, [])
+    assert.equal(working.block.activeVersionIndex, 1)
+    assert.equal(working.document, "Parser findings.")
+    assert.equal(working.pendingDocument, undefined)
+    assert.equal(readEntryBlock.mock.callCount(), 1)
+    assert.deepEqual(baseline, baselineSnapshot)
+    assert.deepEqual(edits, editsSnapshot)
+})
+
+test("semantic working block reads creation baselines and propagates dependency failures", async (t) => {
+    const h = await createHousekeepingHarness(t)
+    await commitBlock(h)
+    const committed = h.ctx.state.prune.messages.blocksById.get(1)
+    assert.ok(committed)
+
+    const missing = t.mock.fn(async () => undefined)
+    assert.equal(await readWorkingBlock(missing, [], 1), undefined)
+
+    const unavailable = t.mock.fn(async () => {
+        throw new Error("Entry block unavailable")
+    })
+    await assert.rejects(readWorkingBlock(unavailable, [], 1), /Entry block unavailable/)
+
+    const created = structuredClone(committed)
+    created.blockId = 7
+    const createdSnapshot = structuredClone(created)
+    const unrelated = structuredClone(committed)
+    unrelated.blockId = 8
+    const edits: HousekeepingBlockEdit[] = [
+        {
+            kind: "create-block",
+            block: unrelated,
+            selectedMessages: [],
+            inheritedMessageIds: [],
+            pruneTokens: 0,
+        },
+        {
+            kind: "create-block",
+            block: created,
+            selectedMessages: [],
+            inheritedMessageIds: [],
+            pruneTokens: 0,
+        },
+        { kind: "append-summary", blockId: 8, text: " Ignored." },
+        { kind: "append-summary", blockId: 7, text: " Created." },
+    ]
+    const editsSnapshot = structuredClone(edits)
+    const noEntryBaseline = t.mock.fn(async () => undefined)
+
+    const working = await readWorkingBlock(noEntryBaseline, edits, 7)
+    assert.ok(working)
+    assert.equal(working.block.blockId, 7)
+    assert.equal(working.block.runId, committed.runId)
+    assert.equal(working.block.createdAt, committed.createdAt)
+    assert.equal(working.document, "Parser findings. Created.")
+    assert.equal(working.pendingDocument, "Parser findings. Created.")
+    assert.equal(noEntryBaseline.mock.callCount(), 1)
+    assert.deepEqual(created, createdSnapshot)
+    assert.deepEqual(edits, editsSnapshot)
+})
+
+test("staged compression creation deactivates the consumed entry block at its saved time", async (t) => {
+    const h = await createHousekeepingHarness(t)
+    await commitBlock(h)
+    const parent = h.ctx.state.prune.messages.blocksById.get(1)!
+    const baseline = structuredClone(parent)
+    const created = structuredClone(parent)
+    created.blockId = 2
+    created.consumedBlockIds = [1]
+    created.createdAt = 456
+    const edits: HousekeepingBlockEdit[] = [
+        {
+            kind: "create-block",
+            block: created,
+            selectedMessages: [],
+            inheritedMessageIds: [],
+            pruneTokens: 0,
+        },
+    ]
+    const before = structuredClone(edits)
+    const consumed = await readWorkingBlock(async () => parent, edits, 1)
+    assert.ok(consumed)
+    assert.equal(consumed.block.active, false)
+    assert.equal(consumed.block.deactivatedAt, 456)
+    const result = await readWorkingBlock(async () => undefined, edits, 2)
+    assert.ok(result)
+    assert.equal(result.block.active, true)
+    assert.equal(result.block.createdAt, 456)
+    assert.deepEqual(parent, baseline)
+    assert.deepEqual(edits, before)
+})
+
+test("staged command summary changes preserve pending tool text without materializing it", async (t) => {
+    const h = await createHousekeepingHarness(t)
+    await commitBlock(h)
+    const baseline = structuredClone(h.ctx.state.prune.messages.blocksById.get(1)!)
+    baseline.summaryVersions = ["Stored rewrite."]
+    baseline.activeVersionIndex = 2
+    const before = structuredClone(baseline)
+    const edits: HousekeepingBlockEdit[] = [
+        { kind: "append-summary", blockId: 1, text: " Pending." },
+        { kind: "replace-original-summary", blockId: 1, document: "Manual original." },
+        { kind: "add-summary-version", blockId: 1, document: "File version." },
+        { kind: "select-stored-version", blockId: 1, version: 0 },
+    ]
+    const savedEdits = structuredClone(edits)
+    const result = await readWorkingBlock(async () => baseline, edits, 1)
+    assert.ok(result)
+    assert.equal(result.block.summary, "Manual original.")
+    assert.deepEqual(result.block.summaryVersions, ["Stored rewrite.", "File version."])
+    assert.equal(result.block.activeVersionIndex, 0)
+    assert.equal(result.block.active, baseline.active)
+    assert.equal(result.pendingDocument, "Stored rewrite. Pending.")
+    assert.equal(result.document, "Stored rewrite. Pending.")
+    const original = await readWorkingBlock(
+        async () => baseline,
+        [edits[1], { kind: "select-stored-version", blockId: 1, version: 1 }],
+        1,
+    )
+    assert.equal(original?.document, "Manual original.")
+    assert.deepEqual(baseline, before)
+    assert.deepEqual(edits, savedEdits)
+})
+
+test("staged command selection excludes pending versions and rejects invalid summary changes", async (t) => {
+    const h = await createHousekeepingHarness(t)
+    await commitBlock(h)
+    const baseline = structuredClone(h.ctx.state.prune.messages.blocksById.get(1)!)
+    baseline.summaryVersions = ["Stored rewrite."]
+    baseline.activeVersionIndex = 2
+    const before = structuredClone(baseline)
+    for (const version of [3, -1]) {
+        await assert.rejects(
+            readWorkingBlock(
+                async () => baseline,
+                [
+                    { kind: "append-summary", blockId: 1, text: " Pending." },
+                    { kind: "select-stored-version", blockId: 1, version },
+                ],
+                1,
+            ),
+            /does not exist|Invalid version/,
+        )
+    }
+    await assert.rejects(
+        readWorkingBlock(
+            async () => baseline,
+            [{ kind: "add-summary-version", blockId: 1, document: "   " }],
+            1,
+        ),
+        /Summary must not be empty/,
+    )
+    assert.deepEqual(baseline, before)
 })

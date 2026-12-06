@@ -7,6 +7,14 @@ import {
     stageBlock,
     visibleText,
 } from "./helpers/housekeeping"
+import { createSessionState } from "../lib/state"
+import { buildSearchContext, resolveBoundaryIds } from "../lib/compress/search"
+import {
+    applyCompressionCreation,
+    applyCompressionCreationMessages,
+    applyCompressionState,
+    resolveCompressionCreation,
+} from "../lib/compress/state"
 
 test("compress range requires housekeeping entry before staging", async (t) => {
     const h = await createHousekeepingHarness(t, { mode: "range" })
@@ -408,4 +416,396 @@ test("range compression across completed housekeeping excludes protected working
     await h.leave()
     assert.doesNotMatch(visibleText(await h.render()), /HOUSEKEEPING_PRIVATE_RANGE/)
     h.assertSessionReads()
+})
+
+test("compression creation resolution does not apply a compression", () => {
+    const state = createSessionState()
+    state.stats.pruneTokenCounter = 7
+    state.prune.messages.byMessageId.set("m1", {
+        tokenCount: 20,
+        allBlockIds: [],
+        activeBlockIds: [],
+    })
+    const selection = {
+        startReference: { kind: "message" as const, rawIndex: 0, messageId: "m1" },
+        endReference: { kind: "message" as const, rawIndex: 1, messageId: "m2" },
+        messageIds: ["m1", "m2"],
+        messageTokenById: new Map([
+            ["m1", 10],
+            ["m2", 30],
+        ]),
+        toolIds: ["t1"],
+    }
+    const initialClone = structuredClone(state)
+    const before = structuredClone(state)
+
+    const creation = resolveCompressionCreation(
+        state.prune.messages,
+        state.stats.pruneTokenCounter,
+        {
+            topic: "creation topic",
+            batchTopic: "creation batch",
+            startId: "m1",
+            endId: "m2",
+            mode: "range",
+            runId: 1,
+            compressMessageId: "cm-1",
+            compressCallId: "call-1",
+            summaryTokens: 5,
+        },
+        selection,
+        "anchor-1",
+        1,
+        "resolved summary",
+        [],
+        123,
+    )
+
+    assert.deepEqual(state, before)
+    assert.equal(creation.block.blockId, 1)
+    assert.equal(creation.block.runId, 1)
+    assert.equal(creation.block.createdAt, 123)
+    assert.equal(creation.block.anchorMessageId, "anchor-1")
+    assert.equal(creation.block.compressMessageId, "cm-1")
+    assert.equal(creation.block.compressCallId, "call-1")
+    assert.equal(creation.block.compressedTokens, 50)
+    assert.deepEqual(creation.block.directMessageIds, ["m1", "m2"])
+    assert.deepEqual(creation.block.directToolIds, ["t1"])
+    assert.deepEqual(creation.block.effectiveMessageIds, ["m1", "m2"])
+    assert.deepEqual(creation.block.effectiveToolIds, ["t1"])
+    assert.deepEqual(creation.selectedMessages, [
+        { messageId: "m1", tokenCount: 20 },
+        { messageId: "m2", tokenCount: 30 },
+    ])
+    assert.equal(creation.pruneTokens, 57)
+
+    const appliedState = structuredClone(initialClone)
+    const applied = applyCompressionCreation(appliedState, creation)
+
+    const messages = structuredClone(initialClone.prune.messages)
+    const queryResult = applyCompressionCreationMessages(messages, creation)
+    assert.deepEqual(messages, appliedState.prune.messages)
+    assert.deepEqual(queryResult, applied)
+    assert.deepEqual(state, before)
+
+    assert.deepEqual(appliedState.prune.messages.blocksById.get(1), creation.block)
+    assert.deepEqual(appliedState.prune.messages.byMessageId.get("m1")?.activeBlockIds, [1])
+    assert.deepEqual(appliedState.prune.messages.byMessageId.get("m2")?.activeBlockIds, [1])
+    assert.deepEqual(appliedState.prune.messages.byMessageId.get("m1")?.allBlockIds, [1])
+    assert.deepEqual(appliedState.prune.messages.byMessageId.get("m2")?.allBlockIds, [1])
+    assert.equal(appliedState.stats.totalPruneTokens, 57)
+    assert.equal(appliedState.stats.pruneTokenCounter, 0)
+    assert.equal(applied.compressedTokens, 50)
+    assert.deepEqual(applied.messageIds, ["m1", "m2"])
+    assert.deepEqual(applied.newlyCompressedMessageIds, ["m1", "m2"])
+    assert.deepEqual(applied.newlyCompressedToolIds, ["t1"])
+
+    const appliedBlock = appliedState.prune.messages.blocksById.get(1)!
+    appliedBlock.directMessageIds.push("mutated")
+    appliedBlock.directToolIds.push("mutated")
+    appliedBlock.effectiveMessageIds.push("mutated")
+    appliedBlock.effectiveToolIds.push("mutated")
+    appliedBlock.consumedBlockIds.push(99)
+    applied.messageIds.push("mutated")
+    applied.newlyCompressedMessageIds.push("mutated")
+    applied.newlyCompressedToolIds.push("mutated")
+
+    assert.deepEqual(creation.block.directMessageIds, ["m1", "m2"])
+    assert.deepEqual(creation.block.directToolIds, ["t1"])
+    assert.deepEqual(creation.block.effectiveMessageIds, ["m1", "m2"])
+    assert.deepEqual(creation.block.effectiveToolIds, ["t1"])
+    assert.deepEqual(creation.block.consumedBlockIds, [])
+    assert.deepEqual(creation.selectedMessages, [
+        { messageId: "m1", tokenCount: 20 },
+        { messageId: "m2", tokenCount: 30 },
+    ])
+})
+
+test("compression creation preserves consumed coverage and overlap policy", async () => {
+    const state = createSessionState()
+    const seedSelection = {
+        startReference: { kind: "message" as const, rawIndex: 0, messageId: "m1" },
+        endReference: { kind: "message" as const, rawIndex: 0, messageId: "m1" },
+        messageIds: ["m1"],
+        messageTokenById: new Map([["m1", 10]]),
+        toolIds: ["t1"],
+    }
+    applyCompressionState(
+        state,
+        {
+            topic: "seed topic",
+            batchTopic: "seed batch",
+            startId: "m1",
+            endId: "m1",
+            mode: "range",
+            runId: 1,
+            compressMessageId: "seed-cm",
+            compressCallId: "seed-call",
+            summaryTokens: 5,
+        },
+        seedSelection,
+        "m1",
+        1,
+        "seed summary",
+        [],
+    )
+
+    const selection = {
+        startReference: { kind: "message" as const, rawIndex: 1, messageId: "m2" },
+        endReference: { kind: "message" as const, rawIndex: 1, messageId: "m2" },
+        messageIds: ["m2"],
+        messageTokenById: new Map([["m2", 30]]),
+        toolIds: ["t2"],
+    }
+    const before = structuredClone(state)
+
+    const creation = resolveCompressionCreation(
+        state.prune.messages,
+        state.stats.pruneTokenCounter,
+        {
+            topic: "combined topic",
+            batchTopic: "combined batch",
+            startId: "m2",
+            endId: "m2",
+            mode: "range",
+            runId: 2,
+            compressMessageId: "combined-cm",
+            compressCallId: "combined-call",
+            summaryTokens: 6,
+        },
+        selection,
+        "m2",
+        2,
+        "combined summary",
+        [1, 1, 0, -1, 99],
+        456,
+    )
+
+    assert.deepEqual(state, before)
+    assert.deepEqual([...creation.block.effectiveMessageIds].sort(), ["m1", "m2"])
+    assert.deepEqual([...creation.block.effectiveToolIds].sort(), ["t1", "t2"])
+    assert.deepEqual(creation.block.consumedBlockIds, [1, 99])
+    assert.deepEqual(creation.block.includedBlockIds, [1, 99])
+    assert.equal(state.prune.messages.blocksById.has(99), false)
+    assert.deepEqual(creation.block.directToolIds, ["t2"])
+
+    applyCompressionCreation(state, creation)
+
+    const messages = structuredClone(before.prune.messages)
+    applyCompressionCreationMessages(messages, creation)
+    assert.deepEqual(messages, state.prune.messages)
+
+    const first = state.prune.messages.blocksById.get(1)!
+    const second = state.prune.messages.blocksById.get(2)!
+    assert.equal(first.active, false)
+    assert.equal(first.deactivatedAt, 456)
+    assert.equal(second.active, true)
+    assert.equal(state.prune.messages.activeBlockIds.has(1), false)
+    assert.equal(state.prune.messages.activeBlockIds.has(2), true)
+
+    const m1 = state.prune.messages.byMessageId.get("m1")!
+    assert.deepEqual(m1.activeBlockIds, [2])
+    assert.deepEqual(m1.allBlockIds, [1, 2])
+
+    const rawMessages = [
+        ordinaryMessage("search-inputs", "m1", "user", "First source."),
+        ordinaryMessage("search-inputs", "m2", "assistant", "Second source."),
+    ]
+    const searchBefore = structuredClone({ messages, rawMessages })
+    const messageRefs = new Map([
+        ["m0001", "m1"],
+        ["m0002", "m2"],
+    ])
+    const search = buildSearchContext(messages.blocksById, rawMessages)
+    assert.deepEqual([...search.summaryByBlockId.keys()], [2])
+    const boundaries = resolveBoundaryIds(search, messageRefs, "m0001", "b2")
+    assert.equal(boundaries.startReference.messageId, "m1")
+    assert.equal(boundaries.endReference.blockId, 2)
+    assert.equal(boundaries.endReference.anchorMessageId, "m2")
+    assert.throws(
+        () => resolveBoundaryIds(search, messageRefs, "b1", "b2"),
+        /startId b1 is not available/,
+    )
+    assert.deepEqual({ messages, rawMessages }, searchBefore)
+
+    const overlapSelection = {
+        startReference: { kind: "message" as const, rawIndex: 0, messageId: "m1" },
+        endReference: { kind: "message" as const, rawIndex: 0, messageId: "m1" },
+        messageIds: ["m1"],
+        messageTokenById: new Map([["m1", 10]]),
+        toolIds: [],
+    }
+    const afterApplication = structuredClone(state)
+
+    assert.throws(
+        () =>
+            resolveCompressionCreation(
+                state.prune.messages,
+                state.stats.pruneTokenCounter,
+                {
+                    topic: "overlap topic",
+                    batchTopic: "overlap batch",
+                    startId: "m1",
+                    endId: "m1",
+                    mode: "range",
+                    runId: 3,
+                    compressMessageId: "overlap-cm",
+                    compressCallId: "overlap-call",
+                    summaryTokens: 4,
+                },
+                overlapSelection,
+                "m1",
+                3,
+                "overlap summary",
+                [],
+                789,
+            ),
+        /Overlap with existing block b2 \(m2 → m2\)/,
+    )
+    assert.deepEqual(state, afterApplication)
+
+    const { readCompressionMessages } = await import("../lib/housekeeping/compression")
+    const entryBlocks = [...before.prune.messages.blocksById.values()]
+    const edits = [
+        { kind: "create-block" as const, ...creation },
+        { kind: "expand-coverage" as const, blockId: 2, endId: "m3", messageIds: ["m3"] },
+        { kind: "select-stored-version" as const, blockId: 2, version: 0 },
+    ]
+    const queryInputs = structuredClone({ measurements: before.prune.messages, entryBlocks, edits })
+    const staged = await readCompressionMessages(before.prune.messages, 7, entryBlocks, edits)
+    assert.equal(staged.messages.blocksById.get(1)?.active, false)
+    assert.equal(staged.messages.blocksById.get(1)?.deactivatedAt, 456)
+    assert.equal(staged.messages.blocksById.get(2)?.active, true)
+    assert.equal(staged.messages.blocksById.get(2)?.activeVersionIndex, 0)
+    assert.deepEqual(staged.messages.byMessageId.get("m1"), {
+        tokenCount: 10,
+        allBlockIds: [1, 2],
+        activeBlockIds: [2],
+    })
+    assert.equal(staged.messages.byMessageId.get("m2")?.tokenCount, 30)
+    assert.equal(staged.messages.byMessageId.get("m3")?.tokenCount, 0)
+    assert.equal(staged.messages.nextBlockId, 3)
+    assert.equal(staged.messages.nextRunId, 3)
+    assert.equal(staged.pruneTokenCounter, 0)
+    assert.deepEqual({ measurements: before.prune.messages, entryBlocks, edits }, queryInputs)
+
+    const unchanged = await readCompressionMessages(state.prune.messages, 7, entryBlocks, [])
+    assert.equal(unchanged.messages.blocksById.has(2), false)
+    assert.equal(unchanged.messages.blocksById.get(1)?.active, true)
+    assert.equal(unchanged.pruneTokenCounter, 7)
+    const swept = await readCompressionMessages(before.prune.messages, 7, entryBlocks, [
+        { kind: "prune-tools", tools: [{ callId: "t2", tokenCount: 3 }], pruneTokens: 10 },
+    ])
+    assert.equal(swept.pruneTokenCounter, 0)
+    const savings = await readCompressionMessages(before.prune.messages, 7, entryBlocks, [
+        { kind: "change-compression-savings", tokens: -5 },
+    ])
+    assert.equal(savings.pruneTokenCounter, 7)
+})
+
+test("compression creation applies saved resolution without reinterpretation", () => {
+    const state = createSessionState()
+    state.prune.messages.activeMessageIds = ["m1"]
+    state.prune.messages.byMessageId.set("m1", {
+        tokenCount: 20,
+        allBlockIds: [],
+        activeBlockIds: [],
+    })
+
+    const selection = {
+        startReference: { kind: "message" as const, rawIndex: 0, messageId: "m1" },
+        endReference: { kind: "message" as const, rawIndex: 1, messageId: "m2" },
+        messageIds: ["m1", "m2"],
+        messageTokenById: new Map([
+            ["m1", 10],
+            ["m2", 30],
+        ]),
+        toolIds: ["t1"],
+    }
+
+    const creation = resolveCompressionCreation(
+        state.prune.messages,
+        state.stats.pruneTokenCounter,
+        {
+            topic: "saved topic",
+            batchTopic: "saved batch",
+            startId: "m1",
+            endId: "m2",
+            mode: "range",
+            runId: 1,
+            compressMessageId: "saved-cm",
+            compressCallId: "saved-call",
+            summaryTokens: 5,
+        },
+        selection,
+        "m1",
+        1,
+        "saved summary",
+        [],
+        789,
+    )
+
+    assert.deepEqual(selection.messageIds, ["m1"])
+    assert.deepEqual(creation.block.effectiveMessageIds, ["m1"])
+    assert.deepEqual(creation.selectedMessages, [{ messageId: "m1", tokenCount: 20 }])
+    assert.equal(creation.block.createdAt, 789)
+    assert.equal(creation.pruneTokens, 20)
+
+    const applicationState = createSessionState()
+    applicationState.prune.messages.activeMessageIds = ["m2"]
+    applicationState.stats.pruneTokenCounter = 99
+
+    const applied = applyCompressionCreation(applicationState, creation)
+
+    const appliedBlock = applicationState.prune.messages.blocksById.get(1)!
+    assert.equal(appliedBlock.createdAt, 789)
+    assert.deepEqual(appliedBlock.effectiveMessageIds, ["m1"])
+    assert.equal(appliedBlock.compressedTokens, 20)
+    assert.deepEqual(applicationState.prune.messages.byMessageId.get("m1")?.activeBlockIds, [1])
+    assert.equal(applicationState.stats.totalPruneTokens, 20)
+    assert.equal(applicationState.stats.pruneTokenCounter, 0)
+    assert.equal(applied.compressedTokens, 20)
+    assert.deepEqual(applied.messageIds, ["m1"])
+    assert.deepEqual(applied.newlyCompressedMessageIds, ["m1"])
+
+    const offBranchState = createSessionState()
+    offBranchState.prune.messages.activeMessageIds = ["m9"]
+    const offBranchBefore = structuredClone(offBranchState)
+    const offBranchSelection = {
+        startReference: { kind: "message" as const, rawIndex: 0, messageId: "m1" },
+        endReference: { kind: "message" as const, rawIndex: 1, messageId: "m2" },
+        messageIds: ["m1", "m2"],
+        messageTokenById: new Map([
+            ["m1", 10],
+            ["m2", 30],
+        ]),
+        toolIds: [],
+    }
+
+    assert.throws(
+        () =>
+            resolveCompressionCreation(
+                offBranchState.prune.messages,
+                offBranchState.stats.pruneTokenCounter,
+                {
+                    topic: "off branch topic",
+                    batchTopic: "off branch batch",
+                    startId: "m1",
+                    endId: "m2",
+                    mode: "range",
+                    runId: 1,
+                    compressMessageId: "off-cm",
+                    compressCallId: "off-call",
+                    summaryTokens: 5,
+                },
+                offBranchSelection,
+                "m1",
+                1,
+                "off branch summary",
+                [],
+                999,
+            ),
+        /no messages on the active conversation branch/,
+    )
+    assert.deepEqual(offBranchState, offBranchBefore)
 })

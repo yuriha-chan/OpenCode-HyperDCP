@@ -3,7 +3,6 @@ import { randomUUID } from "crypto"
 import { gzip, gunzip } from "zlib"
 import { promisify } from "util"
 import { join } from "path"
-import { STORAGE_DIR } from "../paths"
 import type {
     HousekeepingDeltaRef,
     HousekeepingDraft,
@@ -17,10 +16,12 @@ import {
     validateHousekeepingDraftPayload,
 } from "./housekeeping-draft-codec"
 import { applyDeltaChanges, diffJsonValues, type DeltaEnvelope } from "./housekeeping-draft-delta"
-
-const HOUSEKEEPING_DIR = join(STORAGE_DIR, "housekeeping")
-const SNAPSHOT_ID_PATTERN =
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+import {
+    isHousekeepingRefId,
+    readPayloadFile,
+    sessionDirectory,
+    writeAtomicFile,
+} from "./housekeeping-files"
 
 const gzipAsync = promisify(gzip)
 const gunzipAsync = promisify(gunzip)
@@ -31,17 +32,7 @@ export interface HousekeepingCheckpoint {
     draft: HousekeepingDraft
 }
 
-function sessionDirectory(sessionId: string): string {
-    if (typeof sessionId !== "string" || sessionId.length === 0)
-        throw new Error("Housekeeping draft session ID must not be empty.")
-    if (sessionId === "." || sessionId === "..")
-        throw new Error("Housekeeping draft session ID must not contain dot or dotdot components.")
-    return join(HOUSEKEEPING_DIR, encodeURIComponent(sessionId))
-}
-
-export function isHousekeepingRefId(value: unknown): value is string {
-    return typeof value === "string" && SNAPSHOT_ID_PATTERN.test(value)
-}
+export { isHousekeepingRefId }
 
 function snapshotRefFrom(ref: unknown): HousekeepingSnapshotRef {
     if (!isRecord(ref) || ref.kind !== "snapshot" || !isHousekeepingRefId(ref.snapshotId))
@@ -77,44 +68,6 @@ function snapshotPath(sessionId: string, snapshotId: string): string {
 
 function deltaPath(sessionId: string, snapshotId: string): string {
     return join(sessionDirectory(sessionId), `${snapshotId}.delta.json`)
-}
-
-function hasCode(error: unknown, code: string): boolean {
-    return (
-        typeof error === "object" &&
-        error !== null &&
-        "code" in error &&
-        (error as { code?: unknown }).code === code
-    )
-}
-
-async function writeAtomicFile(finalPath: string, data: string | Buffer): Promise<void> {
-    const temporaryPath = `${finalPath}.${randomUUID()}.tmp`
-    try {
-        await fs.writeFile(temporaryPath, data)
-        await fs.rename(temporaryPath, finalPath)
-    } catch (error) {
-        try {
-            await fs.rm(temporaryPath, { force: true })
-        } catch (cleanupError) {
-            if (error instanceof Error && cleanupError instanceof Error && !error.cause)
-                error.cause = cleanupError
-        }
-        throw error
-    }
-}
-
-async function readPayloadFile(
-    filePath: string,
-    missingMessage: string,
-    failedMessage: string,
-): Promise<Buffer> {
-    try {
-        return await fs.readFile(filePath)
-    } catch (error) {
-        if (hasCode(error, "ENOENT")) throw new Error(missingMessage, { cause: error })
-        throw new Error(failedMessage, { cause: error })
-    }
 }
 
 async function readSnapshotPayload(sessionId: string, snapshotId: string): Promise<unknown> {

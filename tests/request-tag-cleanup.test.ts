@@ -183,7 +183,7 @@ test("session context projects only the current session's completed housekeeping
     const transform = await captureContextHook()
     const state = createSessionState()
     state.sessionId = `ses_${randomUUID()}`
-    const ref = { kind: "snapshot" as const, snapshotId: randomUUID() }
+    const checkpoint = { kind: "checkpoint" as const, id: randomUUID() }
     state.housekeepingHistory.push({
         id: "transaction",
         sessionId: state.sessionId,
@@ -192,19 +192,19 @@ test("session context projects only the current session's completed housekeeping
         entryCreatedAt: 0,
         sourceMessageIds: ["assistant-entry"],
         baseRevision: 0,
-        baseRef: ref,
-        draftRef: ref,
-        operations: {},
-        operationResults: {},
-        operationRecords: [],
-        operationOrder: [],
-        operationDraftRefs: {},
+        reference: {
+            episodeId: "transaction",
+            entry: { kind: "entry", id: randomUUID() },
+            checkpoint,
+        },
+        entryCheckpoint: checkpoint,
+        operations: [],
         completed: {
             leaveMessageId: "assistant-leave",
             leaveCallId: "leave",
             receipt: "committed",
             commitRevision: 1,
-            committedDraftRef: ref,
+            application: { kind: "application", id: randomUUID() },
         },
     })
     await saveSessionStateStrict(state, new Logger(false))

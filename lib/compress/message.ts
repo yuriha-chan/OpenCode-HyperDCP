@@ -13,13 +13,16 @@ import { appendProtectedPromptInfo, appendProtectedTools } from "./protected-con
 import {
     allocateBlockId,
     allocateRunId,
-    applyCompressionState,
+    applyCompressionCreationMessages,
+    resolveCompressionCreation,
     wrapCompressedSummary,
 } from "./state"
 import type { CompressMessageToolArgs } from "./types"
-import { runSharedHousekeepingMutation } from "../housekeeping/state"
+import { activeHousekeepingEpisode, runSharedHousekeepingMutation } from "../housekeeping/state"
 import type { ToolExecutionContext } from "../housekeeping/types"
 import type { PromptStore } from "../prompts/store"
+import { readCompressionMessages } from "../housekeeping/compression"
+import type { HousekeepingEdit } from "../housekeeping/staging"
 
 function buildSchema() {
     return {
@@ -66,115 +69,135 @@ export async function compressMessages(
     toolCtx: ToolExecutionContext,
     input: CompressMessageToolArgs,
 ): Promise<string> {
-    return runSharedHousekeepingMutation(ctx, toolCtx, "compress", input, async (operationCtx) => {
-        validateArgs(input)
-        const callId =
-            typeof (toolCtx as unknown as { callID?: unknown }).callID === "string"
-                ? (toolCtx as unknown as { callID: string }).callID
-                : undefined
-        assertCompressionManualMode(operationCtx.state)
-        await operationCtx.reportCompressionStart(`Compress Message: ${input.topic}`)
-        const { searchContext } = prepareCompressionMessages(
-            operationCtx,
-            await operationCtx.fetchMessages(toolCtx.sessionID),
-        )
-        const { plans, skippedIssues, skippedCount } = resolveMessages(
-            input,
-            searchContext,
-            operationCtx.state,
-            operationCtx.config,
-        )
+    return runSharedHousekeepingMutation(
+        ctx,
+        toolCtx,
+        "compress",
+        input,
+        async (realCtx, entry, staging) => {
+            validateArgs(input)
+            const callId =
+                typeof (toolCtx as unknown as { callID?: unknown }).callID === "string"
+                    ? (toolCtx as unknown as { callID: string }).callID
+                    : undefined
+            assertCompressionManualMode(realCtx.state)
+            await realCtx.reportCompressionStart(`Compress Message: ${input.topic}`)
 
-        if (plans.length === 0 && skippedCount > 0) {
-            throw new Error(formatIssues(skippedIssues, skippedCount))
-        }
-
-        const notifications: NotificationEntry[] = []
-
-        const preparedPlans: Array<{
-            plan: (typeof plans)[number]
-            summaryWithTools: string
-        }> = []
-
-        for (const plan of plans) {
-            const summaryWithPromptInfo = appendProtectedPromptInfo(
-                plan.entry.summary,
-                plan.selection,
-                searchContext,
-                operationCtx.state,
-                operationCtx.config.compress.protectTags,
-            )
-
-            const summaryWithTools = await appendProtectedTools(
-                operationCtx.state,
-                summaryWithPromptInfo,
-                plan.selection,
-                searchContext,
-                operationCtx.config.compress.protectedTools,
-                operationCtx.config.protectedFilePatterns,
-            )
-
-            preparedPlans.push({
-                plan,
-                summaryWithTools,
-            })
-        }
-
-        const runId = allocateRunId(operationCtx.state)
-        const preExistingActiveMessages = new Set<string>()
-        for (const [msgId, entry] of operationCtx.state.prune.messages.byMessageId) {
-            if (entry.activeBlockIds.length > 0) {
-                preExistingActiveMessages.add(msgId)
-            }
-        }
-
-        for (const { plan, summaryWithTools } of preparedPlans) {
-            const blockId = allocateBlockId(operationCtx.state)
-            const storedSummary = wrapCompressedSummary(
-                blockId,
-                summaryWithTools,
-                plan.entry.messageId,
-            )
-            const summaryTokens = countTokens(storedSummary)
-
-            applyCompressionState(
-                operationCtx.state,
-                {
-                    topic: plan.entry.topic,
-                    batchTopic: input.topic,
-                    startId: plan.entry.messageId,
-                    endId: plan.entry.messageId,
-                    mode: "message",
-                    runId,
-                    compressMessageId: toolCtx.messageID,
-                    compressCallId: callId,
-                    summaryTokens,
-                },
-                plan.selection,
-                plan.anchorMessageId,
-                blockId,
-                storedSummary,
-                [],
-                preExistingActiveMessages,
-            )
-
-            notifications.push({
-                blockId,
-                runId,
-                summary: summaryWithTools,
-                summaryTokens,
-            })
-        }
-
-        const result = `Staged ${formatResult(plans.length, skippedIssues, skippedCount)}`
-        if (operationCtx.state.housekeeping)
-            operationCtx.state.housekeeping.notifications = [
-                ...(operationCtx.state.housekeeping.notifications ?? []),
-                ...notifications,
+            const edits = [
+                ...staging.entryEdits,
+                ...staging.operations.flatMap((operation) => operation.edits),
             ]
-        if (operationCtx.state.housekeeping)
-            operationCtx.state.housekeeping.batchTopic = input.topic
+            const { messages, pruneTokenCounter } = await readCompressionMessages(
+                realCtx.state.prune.messages,
+                realCtx.state.stats.pruneTokenCounter,
+                entry.blocks,
+                edits,
+            )
+            let counter = pruneTokenCounter
 
-        return result
-    })
+            const { searchContext } = prepareCompressionMessages(
+                realCtx,
+                await realCtx.fetchMessages(toolCtx.sessionID),
+                {
+                    blocks: messages.blocksById,
+                    sourceMessageIds: activeHousekeepingEpisode(realCtx.state).sourceMessageIds,
+                },
+            )
+            const { plans, skippedIssues, skippedCount } = resolveMessages(
+                input,
+                searchContext,
+                messages,
+                realCtx.state.messageIds.byRef,
+                realCtx.state.protectedRefs,
+                realCtx.config,
+            )
+
+            if (plans.length === 0 && skippedCount > 0) {
+                throw new Error(formatIssues(skippedIssues, skippedCount))
+            }
+
+            const reportEntries: NotificationEntry[] = []
+            const semanticEdits: HousekeepingEdit[] = []
+
+            const preparedPlans: Array<{
+                plan: (typeof plans)[number]
+                summaryWithTools: string
+            }> = []
+
+            for (const plan of plans) {
+                const summaryWithPromptInfo = appendProtectedPromptInfo(
+                    plan.entry.summary,
+                    plan.selection,
+                    searchContext,
+                    messages,
+                    realCtx.config.compress.protectTags,
+                )
+
+                const summaryWithTools = await appendProtectedTools(
+                    messages,
+                    summaryWithPromptInfo,
+                    plan.selection,
+                    searchContext,
+                    realCtx.config.compress.protectedTools,
+                    realCtx.config.protectedFilePatterns,
+                )
+
+                preparedPlans.push({
+                    plan,
+                    summaryWithTools,
+                })
+            }
+
+            const runId = allocateRunId(messages)
+
+            for (const { plan, summaryWithTools } of preparedPlans) {
+                const blockId = allocateBlockId(messages)
+                const storedSummary = wrapCompressedSummary(
+                    blockId,
+                    summaryWithTools,
+                    plan.entry.messageId,
+                )
+                const summaryTokens = countTokens(storedSummary)
+
+                const creation = resolveCompressionCreation(
+                    messages,
+                    counter,
+                    {
+                        topic: plan.entry.topic,
+                        batchTopic: input.topic,
+                        startId: plan.entry.messageId,
+                        endId: plan.entry.messageId,
+                        mode: "message",
+                        runId,
+                        compressMessageId: toolCtx.messageID,
+                        compressCallId: callId,
+                        summaryTokens,
+                    },
+                    plan.selection,
+                    plan.anchorMessageId,
+                    blockId,
+                    storedSummary,
+                    [],
+                    Date.now(),
+                )
+
+                semanticEdits.push({ kind: "create-block", ...creation })
+                applyCompressionCreationMessages(messages, creation)
+                counter = 0
+
+                reportEntries.push({
+                    blockId,
+                    runId,
+                    summary: summaryWithTools,
+                    summaryTokens,
+                })
+            }
+
+            return {
+                result: `Staged ${formatResult(plans.length, skippedIssues, skippedCount)}`,
+                edits: semanticEdits,
+                compressionReport: { entries: reportEntries, topic: input.topic },
+            }
+        },
+    )
 }

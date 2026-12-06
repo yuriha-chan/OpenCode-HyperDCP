@@ -114,7 +114,7 @@ function validatePrunedMessageEntry(value: unknown, messageId: string): void {
         )
 }
 
-function validateCompressionBlock(value: unknown, blockId: string): void {
+export function validateCompressionBlock(value: unknown, blockId: string): void {
     if (!isRecord(value))
         invalid(`prune.messages.blocksById[${JSON.stringify(blockId)}] is not an object.`)
     for (const field of BLOCK_NUMBER_FIELDS) {

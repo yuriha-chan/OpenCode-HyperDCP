@@ -5,6 +5,7 @@ import { getCurrentParams } from "../token-utils"
 import { truncate } from "../ui/utils"
 import { countTokens } from "../token-utils"
 import type { CommandSendMessage } from "./output"
+import { commandCompressionMessages, type CommandStaging } from "./staging"
 
 function parseBlockIdArg(arg: string): number | null {
     const normalized = arg.trim().toLowerCase()
@@ -22,6 +23,7 @@ export interface ToggleCommandContext {
     sessionId: string
     messages: WithParts[]
     args: string[]
+    housekeeping?: CommandStaging
 }
 
 function formatVersionLabel(index: number): string {
@@ -50,7 +52,7 @@ function activeSummaryFor(block: {
 }
 
 export async function handleToggleCommand(ctx: ToggleCommandContext): Promise<void> {
-    const { sendMessage, state, logger, sessionId, messages, args } = ctx
+    const { sendMessage, state, logger, messages, args, housekeeping } = ctx
 
     const params = getCurrentParams(state, messages, logger)
     const blockIdArg = args[0]
@@ -67,7 +69,8 @@ export async function handleToggleCommand(ctx: ToggleCommandContext): Promise<vo
         return
     }
 
-    const block = state.prune.messages.blocksById.get(blockId)
+    const messagesState = await commandCompressionMessages(state, housekeeping)
+    const block = messagesState.blocksById.get(blockId)
     if (!block) {
         await sendMessage(`Block ${blockIdArg} not found.`, params)
         return
@@ -121,7 +124,15 @@ export async function handleToggleCommand(ctx: ToggleCommandContext): Promise<vo
         newIndex = versionNum
     }
 
-    block.activeVersionIndex = newIndex
+    if (housekeeping) {
+        housekeeping.edits.push({
+            kind: "select-stored-version",
+            blockId: block.blockId,
+            version: newIndex,
+        })
+    } else {
+        block.activeVersionIndex = newIndex
+    }
 
     await sendMessage(
         `Block #${block.blockId} summary set to ${formatVersionLabel(newIndex)}.`,

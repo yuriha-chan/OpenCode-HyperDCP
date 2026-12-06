@@ -34,6 +34,7 @@ import {
     type WithParts,
 } from "./lib/state"
 import { reconcileSessionHistory } from "./lib/housekeeping/state"
+import { housekeepingHistoryEntry } from "./lib/housekeeping/episodes"
 import { READ_MEMO_DESCRIPTION, readMemo } from "./lib/read-memo"
 import {
     FETCH_SUMMARY_VERSIONS_DESCRIPTION,
@@ -321,7 +322,7 @@ const definition = {
                 const ownedDisplayOnlyIds = new Set(
                     v2Messages.filter(isOwnedDisplayOnlyMessage).map((message) => message.id),
                 )
-                prepareModelContext(request, history, ownedDisplayOnlyIds)
+                prepareModelContext(request, history.map(housekeepingHistoryEntry), ownedDisplayOnlyIds)
                 const memoAllowed = !(state.isSubAgent && !config.experimental.allowSubAgents)
                 const byId = new Map(messages.map((message) => [message.info.id, message]))
                 const selected = request.messages.flatMap((message) => {
@@ -678,8 +679,8 @@ const definition = {
                                 { state: stateFor(sessionID), logger, config },
                                 sessionID,
                                 messages,
-                                transaction.notifications ?? [],
-                                transaction.batchTopic,
+                                transaction.entries,
+                                transaction.topic,
                                 delivery,
                             )
                         },

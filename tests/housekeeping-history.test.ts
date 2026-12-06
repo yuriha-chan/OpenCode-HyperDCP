@@ -1,18 +1,15 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import type { Part, ToolStateCompleted } from "@opencode-ai/sdk/v2"
 import {
     HOUSEKEEPING_ENTRY_WITH_COMPRESSION,
     HOUSEKEEPING_ENTRY_WITHOUT_COMPRESSION,
     projectHousekeepingHistory,
+    type HousekeepingHistoryEntry,
 } from "../lib/housekeeping/history"
 import { prepareModelContext } from "../lib/model-context"
-import type { HousekeepingOperation, HousekeepingTransaction, WithParts } from "../lib/state"
-
-type Part = WithParts["parts"][number]
-type Edit = { output: string; title: string }
-type TestOperation = HousekeepingOperation
-type TestCompleted = NonNullable<HousekeepingTransaction["completed"]>
-type TestTransaction = HousekeepingTransaction
+import type { WithParts } from "../lib/state"
+import type { HousekeepingAcceptedOperation } from "../lib/housekeeping/staging"
 
 const sessionID = "ses_housekeeping_history"
 const EMPTY_ENTRY_PLACEHOLDER = HOUSEKEEPING_ENTRY_WITHOUT_COMPRESSION
@@ -85,30 +82,22 @@ function message(id: string, parts: Part[]): WithParts {
     }
 }
 
-function operation(messageId: string, callId: string, tool = "read"): TestOperation {
-    return { messageId, callId, tool, input: {}, result: "ok" }
+function operation(
+    messageId: string,
+    callId: string,
+    tool = "read",
+): HousekeepingHistoryEntry["operationRecords"][number] {
+    return { messageId, callId, tool }
 }
 
-function snapshotRef(snapshotId: string): HousekeepingTransaction["baseRef"] {
-    return { kind: "snapshot", snapshotId }
-}
-
-function transaction(overrides: Partial<TestTransaction> = {}): TestTransaction {
+function transaction(overrides: Partial<HousekeepingHistoryEntry> = {}): HousekeepingHistoryEntry {
     return {
         id: "transaction-1",
         sessionId: sessionID,
         entryMessageId: "missing-entry",
         entryCallId: "missing-entry-call",
-        entryCreatedAt: 1,
         sourceMessageIds: [],
-        baseRevision: 0,
-        baseRef: snapshotRef("base-snapshot"),
-        draftRef: snapshotRef("draft-snapshot"),
-        operations: {},
-        operationResults: {},
         operationRecords: [],
-        operationOrder: [],
-        operationDraftRefs: {},
         ...overrides,
     }
 }
@@ -117,27 +106,25 @@ function completed(
     leaveMessageId: string,
     leaveCallId: string,
     receipt: string,
-    overrides: Partial<TestTransaction> = {},
-): TestTransaction {
+    overrides: Partial<HousekeepingHistoryEntry> = {},
+): HousekeepingHistoryEntry {
     return transaction({
         completed: {
             leaveMessageId,
             leaveCallId,
             receipt,
-            commitRevision: 1,
-            committedDraftRef: snapshotRef("committed-snapshot"),
         },
         ...overrides,
     })
 }
 
-function project(messages: WithParts[], transactions: TestTransaction[]): WithParts[] {
+function project(messages: WithParts[], transactions: HousekeepingHistoryEntry[]): WithParts[] {
     return projectHousekeepingHistory(messages, transactions)
 }
 
 function prepare(
     request: Parameters<typeof prepareModelContext>[0],
-    history: TestTransaction[],
+    history: HousekeepingHistoryEntry[],
 ): void {
     prepareModelContext(request, history)
 }
@@ -319,7 +306,7 @@ function referenceMatches(
     return positions
 }
 
-function referenceProject(messages: WithParts[], transactions: TestTransaction[]): WithParts[] {
+function referenceProject(messages: WithParts[], transactions: HousekeepingHistoryEntry[]): WithParts[] {
     const points: Array<{ messageId: string; callId?: string; messageIndex: number }> = []
     const messageEnds: number[] = []
     messages.forEach((message, messageIndex) => {
@@ -335,7 +322,7 @@ function referenceProject(messages: WithParts[], transactions: TestTransaction[]
     const endOfMessage = (position: number) => messageEnds[points[position].messageIndex]
 
     const hidden = new Set<number>()
-    const boundaryEdits = new Map<number, Edit>()
+    const boundaryEdits = new Map<number, Pick<ToolStateCompleted, "output" | "title">>()
     for (const transaction of transactions) {
         const entryPositions = referenceMatches(
             points,
@@ -917,13 +904,14 @@ test("completed entry placeholder never echoes operation inputs, results, or cal
         message("m0", [toolPart("m0", "entry-part", "entry")]),
         message("m1", [toolPart("m1", "leave-part", "leave")]),
     ]
-    const operationRecords: TestOperation[] = [
+    const operationRecords: HousekeepingAcceptedOperation[] = [
         {
             messageId: "m0",
             callId: "call-secret-identifier",
             tool: "compress",
             input: { path: "INPUT_SECRET_PATH", text: "INPUT_SECRET_TEXT" },
             result: "RESULT_SECRET_TEXT",
+            edits: [],
         },
     ]
 
@@ -1062,7 +1050,7 @@ function pick<T>(random: () => number, values: T[]): T {
 
 function generateCase(seed: number): {
     messages: WithParts[]
-    transactions: TestTransaction[]
+    transactions: HousekeepingHistoryEntry[]
 } {
     const random = randomGenerator(seed)
     const messageCount = 1 + Math.floor(random() * 4)
@@ -1112,7 +1100,7 @@ function generateCase(seed: number): {
                   callId: pick(random, allCallIds),
               }
     const transactionCount = Math.floor(random() * 4)
-    const transactions: TestTransaction[] = []
+    const transactions: HousekeepingHistoryEntry[] = []
     for (let index = 0; index < transactionCount; index++) {
         const entry = pickDescriptor()
         const sourceMessageIds = [
@@ -1143,8 +1131,6 @@ function generateCase(seed: number): {
                               leaveMessageId: leave.messageId,
                               leaveCallId: leave.callId,
                               receipt: `receipt-${index}`,
-                              commitRevision: 1,
-                              committedDraftRef: snapshotRef("committed-snapshot"),
                           },
                       }
                     : {}),

@@ -5,6 +5,7 @@ import { saveSessionState } from "../state/persistence"
 import { parseMemo, renderMemo } from "../memo"
 import { getCurrentParams } from "../token-utils"
 import type { CommandSendMessage } from "./output"
+import type { CommandStaging } from "./staging"
 
 export interface MemoFileCommandContext {
     sendMessage: CommandSendMessage
@@ -13,10 +14,11 @@ export interface MemoFileCommandContext {
     sessionId: string
     messages: WithParts[]
     args: string[]
+    housekeeping?: CommandStaging
 }
 
 export async function handleMemoFileCommand(ctx: MemoFileCommandContext): Promise<void> {
-    const { sendMessage, state, logger, sessionId, messages, args } = ctx
+    const { sendMessage, state, logger, messages, args, housekeeping } = ctx
 
     const params = getCurrentParams(state, messages, logger)
 
@@ -35,16 +37,19 @@ export async function handleMemoFileCommand(ctx: MemoFileCommandContext): Promis
         return
     }
 
-    const memo = parseMemo(content.trim())
-    state.memo = memo.length > 0 ? memo : null
+    const parsed = parseMemo(content.trim())
+    const memo = parsed.length > 0 ? parsed : null
 
-    await saveSessionState(state, logger)
+    if (housekeeping) {
+        housekeeping.edits.push({ kind: "replace-memo", memo })
+    } else {
+        state.memo = memo
+        await saveSessionState(state, logger)
+    }
 
-    const rendered = state.memo ? renderMemo(state.memo) : ""
+    const rendered = memo ? renderMemo(memo) : ""
     await sendMessage(
-        state.memo
-            ? `Memo updated (${rendered.length} chars).`
-            : "Edited memo is empty; memo cleared.",
+        memo ? `Memo updated (${rendered.length} chars).` : "Edited memo is empty; memo cleared.",
         params,
     )
 

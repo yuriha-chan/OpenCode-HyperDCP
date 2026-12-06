@@ -1,4 +1,4 @@
-import type { WithParts } from "../state"
+import type { CompressionBlock, WithParts } from "../state"
 import { ensureSessionInitialized } from "../state"
 import { saveSessionState } from "../state/persistence"
 import { assignMessageRefs } from "../message-ids"
@@ -15,7 +15,7 @@ import { buildSearchContext, fetchSessionMessages } from "./search"
 import type { SearchContext } from "./types"
 import { applyPendingCompressionDurations } from "./timing"
 import { projectEligibleSourceMessages } from "../housekeeping/history"
-import { loadAndReconcileSession } from "../housekeeping/state"
+import { activeHousekeepingEpisode, loadAndReconcileSession } from "../housekeeping/state"
 
 interface RunContext {
     ask(input: {
@@ -38,6 +38,11 @@ export interface NotificationEntry {
 export interface PreparedSession {
     rawMessages: WithParts[]
     searchContext: SearchContext
+}
+
+export interface CompressionQueryInput {
+    blocks: ReadonlyMap<number, CompressionBlock>
+    sourceMessageIds: readonly string[]
 }
 
 export async function prepareSession(
@@ -67,7 +72,16 @@ export async function prepareSession(
         ctx.config.manualMode.enabled,
     )
 
-    return prepareCompressionMessages(ctx, rawMessages)
+    return prepareCompressionMessages(
+        ctx,
+        rawMessages,
+        ctx.state.housekeeping
+            ? {
+                  blocks: ctx.state.prune.messages.blocksById,
+                  sourceMessageIds: activeHousekeepingEpisode(ctx.state).sourceMessageIds,
+              }
+            : undefined,
+    )
 }
 
 export function assertCompressionManualMode(state: ToolContext["state"]): void {
@@ -81,20 +95,26 @@ export function assertCompressionManualMode(state: ToolContext["state"]): void {
 export function prepareCompressionMessages(
     ctx: Pick<ToolContext, "state" | "logger" | "config">,
     rawMessages: WithParts[],
+    query?: CompressionQueryInput,
 ): PreparedSession {
-    const eligibleMessages = ctx.state.housekeeping
-        ? projectEligibleSourceMessages(rawMessages, ctx.state.housekeeping)
-        : rawMessages
-    if (!ctx.state.housekeeping) assignMessageRefs(ctx.state, eligibleMessages)
-
-    if (!ctx.state.housekeeping) {
-        deduplicate(ctx.state, ctx.logger, ctx.config, eligibleMessages)
-        purgeErrors(ctx.state, ctx.logger, ctx.config, eligibleMessages)
+    if (query) {
+        const eligibleMessages = projectEligibleSourceMessages(rawMessages, {
+            sourceMessageIds: [...query.sourceMessageIds],
+        })
+        return {
+            rawMessages: eligibleMessages,
+            searchContext: buildSearchContext(query.blocks, eligibleMessages),
+        }
     }
+
+    const eligibleMessages = rawMessages
+    assignMessageRefs(ctx.state, eligibleMessages)
+    deduplicate(ctx.state, ctx.logger, ctx.config, eligibleMessages)
+    purgeErrors(ctx.state, ctx.logger, ctx.config, eligibleMessages)
 
     return {
         rawMessages: eligibleMessages,
-        searchContext: buildSearchContext(ctx.state, eligibleMessages),
+        searchContext: buildSearchContext(ctx.state.prune.messages.blocksById, eligibleMessages),
     }
 }
 

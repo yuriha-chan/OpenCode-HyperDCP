@@ -1,6 +1,6 @@
 import type { ToolContext } from "../compress/types"
 import { withSessionCoordinator } from "./coordinator"
-import { loadAndReconcileSession } from "./state"
+import { activeHousekeepingEpisode, loadAndReconcileSession } from "./state"
 import type { GuardOperationContext } from "./types"
 
 export interface ToolExecutionInput {
@@ -87,7 +87,7 @@ export async function assertToolExecutionAllowed(
             }
             return
         }
-        if (ctx.state.housekeeping.sessionId !== input.sessionID) {
+        if (activeHousekeepingEpisode(ctx.state).sessionId !== input.sessionID) {
             throw new Error("Housekeeping session state does not match the executing tool session.")
         }
         try {

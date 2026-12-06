@@ -20,6 +20,7 @@ import { getFilePathsFromParameters, isFilePathProtected } from "../protected-pa
 import { isToolProtected } from "../protected-tools"
 import { syncToolCache } from "../state/tool-cache"
 import type { CommandSendMessage } from "./output"
+import { commandPruneTokenCounter, commandPrunedTools, type CommandStaging } from "./staging"
 
 export interface SweepCommandContext {
     sendMessage: CommandSendMessage
@@ -30,6 +31,7 @@ export interface SweepCommandContext {
     messages: WithParts[]
     args: string[]
     workingDirectory: string
+    housekeeping?: CommandStaging
 }
 
 function findLastUserMessageIndex(messages: WithParts[]): number {
@@ -124,13 +126,16 @@ function formatSweepMessage(
 }
 
 export async function handleSweepCommand(ctx: SweepCommandContext): Promise<void> {
-    const { sendMessage, state, config, logger, sessionId, messages, args, workingDirectory } = ctx
+    const { sendMessage, state, config, logger, messages, args, workingDirectory, housekeeping } =
+        ctx
 
     const params = getCurrentParams(state, messages, logger)
     const protectedTools = config.commands.protectedTools
 
     syncToolCache(state, config, logger, messages)
     buildToolIdList(state, messages)
+
+    const prunedTools = commandPrunedTools(state, housekeeping)
 
     // Parse optional numeric argument
     const numArg = args[0] ? parseInt(args[0], 10) : null
@@ -166,7 +171,7 @@ export async function handleSweepCommand(ctx: SweepCommandContext): Promise<void
 
     // Filter out already-pruned tools, protected tools, and protected file paths
     const newToolIds = toolIdsToSweep.filter((id) => {
-        if (state.prune.tools.has(id)) {
+        if (prunedTools.has(id)) {
             return false
         }
         const entry = state.toolParameters.get(id)
@@ -218,14 +223,26 @@ export async function handleSweepCommand(ctx: SweepCommandContext): Promise<void
 
     const tokensSaved = getTotalToolTokens(state, newToolIds)
 
-    // Add to prune list
-    for (const id of newToolIds) {
-        const entry = state.toolParameters.get(id)
-        state.prune.tools.set(id, entry?.tokenCount ?? 0)
+    if (housekeeping) {
+        const contribution = commandPruneTokenCounter(state, housekeeping) + tokensSaved
+        housekeeping.edits.push({
+            kind: "prune-tools",
+            tools: newToolIds.map((id) => ({
+                callId: id,
+                tokenCount: state.toolParameters.get(id)?.tokenCount ?? 0,
+            })),
+            pruneTokens: contribution,
+        })
+    } else {
+        // Add to prune list
+        for (const id of newToolIds) {
+            const entry = state.toolParameters.get(id)
+            state.prune.tools.set(id, entry?.tokenCount ?? 0)
+        }
+        state.stats.pruneTokenCounter += tokensSaved
+        state.stats.totalPruneTokens += state.stats.pruneTokenCounter
+        state.stats.pruneTokenCounter = 0
     }
-    state.stats.pruneTokenCounter += tokensSaved
-    state.stats.totalPruneTokens += state.stats.pruneTokenCounter
-    state.stats.pruneTokenCounter = 0
 
     // Collect metadata for logging
     const toolMetadata: Map<string, ToolParameterEntry> = new Map()
@@ -237,9 +254,11 @@ export async function handleSweepCommand(ctx: SweepCommandContext): Promise<void
     }
 
     // Persist state
-    saveSessionState(state, logger).catch((err) =>
-        logger.error("Failed to persist state after sweep", { error: err.message }),
-    )
+    if (!housekeeping) {
+        saveSessionState(state, logger).catch((err) =>
+            logger.error("Failed to persist state after sweep", { error: err.message }),
+        )
+    }
 
     const message = formatSweepMessage(
         newToolIds.length,

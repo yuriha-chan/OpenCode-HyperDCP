@@ -21,7 +21,7 @@ line numbers, which move as implementation changes.
 | --- | --- | --- |
 | State model | [`lib/state/types.ts`](../lib/state/types.ts) | What is a block, which IDs does it contain, and which state belongs to a transaction? |
 | Storage | [`lib/paths.ts`](../lib/paths.ts), [`lib/state/persistence.ts`](../lib/state/persistence.ts), [`lib/state/state.ts`](../lib/state/state.ts) | What survives restart, and how is it restored? |
-| Drafts | [`lib/housekeeping/state.ts`](../lib/housekeeping/state.ts), [`lib/state/housekeeping-draft-store.ts`](../lib/state/housekeeping-draft-store.ts), [`lib/housekeeping/tools.ts`](../lib/housekeeping/tools.ts) | How does staged work become committed state? |
+| Staging and commit | [`lib/housekeeping/staging.ts`](../lib/housekeeping/staging.ts), [`lib/housekeeping/state.ts`](../lib/housekeeping/state.ts), [`lib/housekeeping/repository.ts`](../lib/housekeeping/repository.ts), [`lib/housekeeping/application.ts`](../lib/housekeeping/application.ts) | How are edits stored, calculated, applied, and reversed? |
 | Coverage | [`lib/compress/state.ts`](../lib/compress/state.ts), [`lib/expand-block.ts`](../lib/expand-block.ts), [`lib/messages/sync.ts`](../lib/messages/sync.ts) | How are block coverage and lookup indexes kept consistent? |
 | Host entry points | [`index.ts`](../index.ts), [`lib/hooks.ts`](../lib/hooks.ts), [`server.ts`](../server.ts) | Where does each host call the shared operations? |
 | Conversion and projection | [`lib/v2-session.ts`](../lib/v2-session.ts), [`lib/model-context.ts`](../lib/model-context.ts), [`lib/messages/prune.ts`](../lib/messages/prune.ts) | Which representation is being read or modified? |
@@ -44,7 +44,7 @@ Its central compression fields are:
 | `prune.messages.byMessageId` | Per-message historical and active block membership, plus a token count. Used to decide which originals to omit. |
 | `prune.tools` | Separate tool-pruning bookkeeping. Do not confuse it with whole-message block coverage. |
 | `messageIds` | Mapping between raw host IDs and short model-facing references. |
-| `housekeeping` / `housekeepingHistory` | Active transaction and retained transaction records. |
+| `housekeeping` / `housekeepingHistory` | Active workspace containing a reference and staging; ordered episode facts containing checkpoint and application references. |
 
 `CompressionBlock` deserves a separate read. In particular:
 
@@ -55,7 +55,10 @@ Its central compression fields are:
 - `startId` / `endId` are range references, not a replacement for explicit coverage.
 - `activeVersionIndex`: `0` disables the summary, `1` selects the original,
   and `2+` selects a rewrite.
-- `pendingEditBuffer` and `pendingExpandedMessageIds` participate in staged edits.
+- Summary and expansion edits belong to `HousekeepingStaging`, not committed block
+  fields. `readWorkingBlock` returns a block plus a separate pending document and
+  added message IDs. The optional `pendingEditBuffer` / `pendingExpandedMessageIds`
+  fields describe v101.0.0/v101.1.0 saved block payloads, not the staging model.
 
 The block record and its indexes are related but distinct structures. Never assume
 that seeing a correct block in `blocksById` proves that `byMessageId` is complete.
@@ -67,7 +70,7 @@ that seeing a correct block in `blocksById` proves that `byMessageId` is complet
 | Raw message ID | Host message ID | History lookup, coverage, anchors, transaction message identity. |
 | Short reference | `m0001` | Model-facing selection; `messageIds.byRawId` and `byRef` translate it. |
 | Block reference | `b1` | Summary identity, distinct from a message reference. |
-| Tool-call ID | Host call ID | Retry identity and call/result association. |
+| Tool-call ID | Host call ID | Message/call identity for the edit duplication guard and call/result association. |
 | Part ID | SDK part field | Representation field; not persisted housekeeping source identity. |
 
 Read [`lib/message-ids.ts`](../lib/message-ids.ts) for `assignMessageRefs` and tag
@@ -119,32 +122,63 @@ Strict stale revisions reject; non-strict stale writes are skipped.
 subagent validation also have strict initialization paths. Follow the decoder and
 caller before concluding that any malformed persisted value is silently ignored.
 
-### Draft storage and commit order
+### Staging, historical details, and commit order
 
-`HousekeepingDraft` owns only `prune`, `stats`, `memo`, `nudges`, and
-`protectedSkills`. It is not a second complete `SessionState`.
+`HousekeepingStaging` in `lib/housekeeping/staging.ts` contains entry edits, ordered
+operations with their saved tool results and edits, and `compressionReport`.
+It does not copy session fields. Each record describes a resolved domain change:
+memo edits, summary replacement/version selection, coverage expansion, compression
+creation, block activity, tool pruning, or a savings contribution.
 
-`lib/state/housekeeping-draft-store.ts` stores snapshot/delta payloads separately
-under `housekeeping/<encoded-sessionId>/` inside the DCP storage directory.
-The root transaction keeps `baseRef`, `draftRef`, and operation checkpoint refs.
+`HousekeepingWorkspace` owns staging and its `HousekeepingEpisodeRef`.
+`HousekeepingEpisode` in `lib/housekeeping/episodes.ts` owns entry/source identities,
+ordered operation checkpoint facts, and completion/application references. Root
+JSON stores these references and facts; active staging is restored from its
+checkpoint. Intact completed episodes do not require application-detail reads.
+
+`lib/housekeeping/repository.ts` stores gzip entry, checkpoint, and application
+files under `housekeeping/<encoded-sessionId>/`. An entry stores the memo and block
+catalogue saved at entry into housekeeping mode. Each checkpoint independently
+stores cumulative staging relative to that entry. Application details store named
+before/after domain values needed for history undo/redo; they are not always resident.
 
 Read these symbols in order:
 
-1. `draftState` / `cloneDraft` / `publishDraft` in `lib/housekeeping/state.ts`.
-2. `runSharedHousekeepingMutation` in the same file.
-3. `enterHousekeeping` / `leaveHousekeeping` in `lib/housekeeping/tools.ts`.
-4. [`withSessionCoordinator`](../lib/housekeeping/coordinator.ts).
+1. `readStagedMemo` / `readStagedBlock` in `lib/housekeeping/reads.ts`, backed by
+   `readWorkingMemo` / `readWorkingBlock`: calculate values with staged changes
+   included, without modifying committed session state.
+2. `runSharedHousekeepingMutation` in `lib/housekeeping/state.ts` and
+   `acceptHousekeepingOperation` in `lib/housekeeping/acceptance.ts`: the edit
+   duplication guard uses message/call identity, not equal edit content. A stored
+   result is returned without preparing the same operation again.
+3. `enterHousekeeping` / `leaveHousekeeping` in `lib/housekeeping/tools.ts` and
+   `persistHousekeepingCommit` in `lib/housekeeping/commit.ts`.
+4. `applyHousekeepingStaging` / `restoreHousekeepingApplication` in
+   `lib/housekeeping/application.ts` and `reconcileHousekeepingEpisodes` in
+   `lib/housekeeping/episodes.ts`.
+5. [`withSessionCoordinator`](../lib/housekeeping/coordinator.ts).
 
-The mutation path writes a draft checkpoint, strictly saves candidate transaction
-metadata, and only then publishes that metadata to live memory. Retry records use
-message/call identity so repeating a successful call does not apply it twice.
+An operation persists its checkpoint, strictly saves candidate root references,
+then publishes active metadata. Leave calculates an actual session candidate,
+materializes summary documents, captures protected skills and clears anchors;
+application details are persisted before the completed root is saved and published.
+`compressionReport` is result data regardless of notification settings. Delivery
+failure after commit is warning-only and does not undo the commit.
 
-On leave, pending buffers are finalized, protected skills are captured, and the
-candidate committed root is strictly saved **before** publishing the draft into
-live state. Notifications happen after commit; their failure does not roll it back.
-`contentRevision` guards against committed context changing beneath an active
-transaction. The coordinator serializes operations for the same state object and
-supports reentrant calls; it is not a cross-process file lock.
+`contentRevision` checks committed changes before leave. The coordinator serializes
+operations for one state object and supports reentrant calls; it is not a
+cross-process file lock. Session fields stay with their existing owners: there is
+no common session/staging aggregate, field-routing Proxy, or five-field publication.
+
+### Released saved-data conversion
+
+`lib/state/v101-housekeeping.ts` converts normally written v101.0.0/v101.1.0
+transaction roots and snapshot/delta details at initialization. The two releases
+share this format. `lib/state/housekeeping-draft-store.ts` reads those referenced
+payloads; it is not the storage owner for semantic staging. Conversion writes
+entry/checkpoint/application records and persists root references once. Domain
+operations do not branch on release versions. v100.0.0/v100.0.1 have no housekeeping
+transactions; their plain memo strings use `decodePersistedMemo`.
 
 ## 4. Synchronization is several different operations
 
@@ -176,8 +210,11 @@ through the coverage index. Inspect both indexes, not just the summary record.
 
 - `reconcileSessionHistory` in `lib/housekeeping/state.ts` initializes state,
   handles compaction, and reconciles housekeeping records. Tool refresh paths use it.
-- [`lib/housekeeping/history.ts`](../lib/housekeeping/history.ts) owns reconciliation
-  and the shared housekeeping projection planner. Projection hides completed
+- [`lib/housekeeping/episodes.ts`](../lib/housekeeping/episodes.ts) owns episode
+  reconciliation and on-demand application reversal/restoration.
+- [`lib/housekeeping/history.ts`](../lib/housekeeping/history.ts) owns the shared
+  projection planner; `housekeepingHistoryEntry` maps lightweight episode facts
+  without loading edit details. Projection hides completed
   housekeeping work and substitutes boundary receipts; it is not compression-block
   replacement.
 - `syncSubagentExecutions` merges host observations into durable execution records;
@@ -286,10 +323,11 @@ reported usage; counters, text estimates, and provider usage are different quant
 
 | Concern | Focused source examples |
 | --- | --- |
-| Initialization, persistence, transaction behavior | `tests/housekeeping.test.ts`, `tests/housekeeping-draft-store.test.ts`, `tests/skill-state.test.ts` |
+| Initialization, publication and saved-data conversion | `tests/housekeeping.test.ts`, `tests/released-housekeeping.test.ts`, `tests/skill-state.test.ts` |
+| Semantic staging, persistence and history restoration | `tests/housekeeping-repository.test.ts`, `tests/housekeeping-acceptance.test.ts`, `tests/housekeeping-application.test.ts`, `tests/housekeeping-episodes.test.ts` |
 | Block synchronization and replacement | `tests/messages-sync.test.ts`, `tests/messages-prune.test.ts`, `tests/expand-block.test.ts` |
 | Housekeeping visibility and call identity | `tests/housekeeping-history.test.ts`, `tests/request-tag-cleanup.test.ts` |
-| Actual v2 registration-to-operation connections | `tests/host-permissions.test.ts`; search test names for `v2 block projection` and `native expand_block` |
+| Actual v2 registration-to-operation connections | `tests/host-permissions.test.ts`; search test names for `v2 block projection` and `v2 expand_block` |
 | Native content normalization | `tests/recall-compressed.test.ts`, `tests/token-usage.test.ts` |
 | Subagent lifecycle, delivered reports, and persistence | `tests/subagent-protection.test.ts` |
 | Presentation cache and native refresh wiring | `tests/tui-state.test.ts`, `tests/tui-cache.test.ts`, `tests/tui-client.test.ts`, `tests/tui-events.test.ts` |

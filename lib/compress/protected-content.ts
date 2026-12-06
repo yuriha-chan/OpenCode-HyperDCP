@@ -1,4 +1,4 @@
-import type { SessionState } from "../state"
+import type { PruneMessagesState } from "../state"
 import { isIgnoredUserMessage } from "../messages/query"
 import { getFilePathsFromParameters, isFilePathProtected } from "../protected-patterns"
 import {
@@ -13,7 +13,7 @@ export function appendProtectedUserMessages(
     summary: string,
     selection: SelectionResolution,
     searchContext: SearchContext,
-    state: SessionState,
+    messages: PruneMessagesState,
     enabled: boolean,
 ): string {
     if (!enabled) return summary
@@ -21,7 +21,7 @@ export function appendProtectedUserMessages(
     const userTexts: string[] = []
 
     for (const messageId of selection.messageIds) {
-        const existingCompressionEntry = state.prune.messages.byMessageId.get(messageId)
+        const existingCompressionEntry = messages.byMessageId.get(messageId)
         if (existingCompressionEntry && existingCompressionEntry.activeBlockIds.length > 0) {
             continue
         }
@@ -53,7 +53,7 @@ export function appendProtectedPromptInfo(
     summary: string,
     selection: SelectionResolution,
     searchContext: SearchContext,
-    state: SessionState,
+    messages: PruneMessagesState,
     enabled: boolean,
 ): string {
     if (!enabled) return summary
@@ -61,7 +61,7 @@ export function appendProtectedPromptInfo(
     const protectedTexts: string[] = []
 
     for (const messageId of selection.messageIds) {
-        const existingCompressionEntry = state.prune.messages.byMessageId.get(messageId)
+        const existingCompressionEntry = messages.byMessageId.get(messageId)
         if (existingCompressionEntry && existingCompressionEntry.activeBlockIds.length > 0) {
             continue
         }
@@ -104,7 +104,7 @@ export function extractProtectedPromptInfo(text: string): string[] {
 }
 
 export async function appendProtectedTools(
-    state: SessionState,
+    messages: PruneMessagesState,
     summary: string,
     selection: SelectionResolution,
     searchContext: SearchContext,
@@ -114,7 +114,7 @@ export async function appendProtectedTools(
     const collected: Array<{ tool: string; text: string; keepLast?: number }> = []
 
     for (const messageId of selection.messageIds) {
-        const existingCompressionEntry = state.prune.messages.byMessageId.get(messageId)
+        const existingCompressionEntry = messages.byMessageId.get(messageId)
         if (existingCompressionEntry && existingCompressionEntry.activeBlockIds.length > 0) {
             continue
         }

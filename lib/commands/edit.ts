@@ -1,6 +1,6 @@
 import type { Logger } from "../logger"
 import type { SessionState, WithParts } from "../state"
-import { syncCompressionBlocks } from "../messages"
+import { syncCompressionMessageBlocks } from "../messages/sync"
 import { parseBlockRef } from "../message-ids"
 import { getCurrentParams } from "../token-utils"
 import { saveSessionState } from "../state/persistence"
@@ -8,6 +8,7 @@ import { formatTokenCount } from "../ui/utils"
 import { getActiveCompressionTargets, resolveCompressionTarget } from "./compression-targets"
 import type { CommandSendMessage } from "./output"
 import { summaryDocument } from "../summary-text"
+import { commandCompressionMessages, type CommandStaging } from "./staging"
 
 export interface EditCommandContext {
     sendMessage: CommandSendMessage
@@ -16,6 +17,7 @@ export interface EditCommandContext {
     sessionId: string
     messages: WithParts[]
     args: string[]
+    housekeeping?: CommandStaging
 }
 
 export function parseBlockIdArg(arg: string): number | null {
@@ -64,13 +66,13 @@ function formatEditableList(targets: ReturnType<typeof getActiveCompressionTarge
 }
 
 export async function handleEditCommand(ctx: EditCommandContext): Promise<void> {
-    const { sendMessage, state, logger, sessionId, messages, args } = ctx
+    const { sendMessage, state, logger, messages, args, housekeeping } = ctx
 
     const params = getCurrentParams(state, messages, logger)
     const targetArg = args[0]
 
-    syncCompressionBlocks(state, logger, messages)
-    const messagesState = state.prune.messages
+    const messagesState = await commandCompressionMessages(state, housekeeping)
+    syncCompressionMessageBlocks(messagesState, logger, messages)
 
     if (!targetArg) {
         const availableTargets = getActiveCompressionTargets(messagesState)
@@ -119,14 +121,21 @@ export async function handleEditCommand(ctx: EditCommandContext): Promise<void> 
     const newText = content.join(" ")
 
     for (const block of target.blocks) {
-        if (isAppend) {
-            block.summary = summaryDocument(block.summary) + "\n\n" + summaryDocument(newText)
+        const document = isAppend
+            ? summaryDocument(block.summary) + "\n\n" + summaryDocument(newText)
+            : summaryDocument(newText)
+        if (housekeeping) {
+            housekeeping.edits.push({
+                kind: "replace-original-summary",
+                blockId: block.blockId,
+                document,
+            })
         } else {
-            block.summary = summaryDocument(newText)
+            block.summary = document
         }
     }
 
-    await saveSessionState(state, logger)
+    if (!housekeeping) await saveSessionState(state, logger)
 
     const verb = isAppend ? "Appended to" : "Updated"
     await sendMessage(`${verb} compression ${target.displayId} summary.`, params)

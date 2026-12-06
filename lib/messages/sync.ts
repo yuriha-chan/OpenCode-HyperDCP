@@ -1,4 +1,5 @@
-import type { SessionState, WithParts } from "../state"
+import type { PruneMessagesState, SessionState, WithParts } from "../state"
+import type { CompressionBlock } from "../state/types"
 import type { Logger } from "../logger"
 import { countAllMessageTokens } from "../token-utils"
 import { onChainCoverage } from "./coverage"
@@ -14,12 +15,88 @@ function sortBlocksByCreation(
     return a.blockId - b.blockId
 }
 
+export function resolveCompressionBlockActivity(
+    block: CompressionBlock,
+    messageIds: ReadonlySet<string>,
+    at: number,
+): {
+    active: boolean
+    deactivatedAt: number | undefined
+    deactivatedByBlockId: number | undefined
+    missingOrigin: boolean
+} {
+    const hasOriginMessage =
+        typeof block.compressMessageId === "string" &&
+        block.compressMessageId.length > 0 &&
+        messageIds.has(block.compressMessageId)
+    const hasOnChainCoverage = onChainCoverage(block, messageIds) !== null
+    if (!hasOriginMessage || !hasOnChainCoverage) {
+        return {
+            active: false,
+            deactivatedAt: at,
+            deactivatedByBlockId: undefined,
+            missingOrigin: true,
+        }
+    }
+    if (block.deactivatedByUser) {
+        return {
+            active: false,
+            deactivatedAt: block.deactivatedAt ?? at,
+            deactivatedByBlockId: block.deactivatedByBlockId,
+            missingOrigin: false,
+        }
+    }
+    return {
+        active: true,
+        deactivatedAt: undefined,
+        deactivatedByBlockId: undefined,
+        missingOrigin: false,
+    }
+}
+
+export function rebuildCompressionBlockIndexes(
+    messagesState: PruneMessagesState,
+    tokenCounts: ReadonlyMap<string, number>,
+): void {
+    const blocks = [...messagesState.blocksById.values()]
+    for (const [messageId, tokenCount] of tokenCounts) {
+        const allBlockIds = blocks
+            .filter((block) => block.effectiveMessageIds.includes(messageId))
+            .map((block) => block.blockId)
+            .sort((a, b) => a - b)
+        if (!allBlockIds.length) {
+            messagesState.byMessageId.delete(messageId)
+            continue
+        }
+        messagesState.byMessageId.set(messageId, {
+            tokenCount,
+            allBlockIds,
+            activeBlockIds: allBlockIds.filter((id) => messagesState.blocksById.get(id)?.active),
+        })
+    }
+    messagesState.activeBlockIds = new Set(
+        blocks.filter((block) => block.active).map((block) => block.blockId),
+    )
+    messagesState.activeByAnchorMessageId = new Map(
+        blocks
+            .filter((block) => block.active)
+            .map((block) => [block.anchorMessageId, block.blockId]),
+    )
+}
+
 export const syncCompressionBlocks = (
     state: SessionState,
     logger: Logger,
     messages: WithParts[],
 ): void => {
-    const messagesState = state.prune.messages
+    syncCompressionMessageBlocks(state.prune.messages, logger, messages)
+}
+
+export function syncCompressionMessageBlocks(
+    messagesState: PruneMessagesState,
+    logger: Logger,
+    messages: WithParts[],
+): void {
     if (!messagesState?.blocksById?.size) {
         return
     }
@@ -39,39 +116,26 @@ export const syncCompressionBlocks = (
     const orderedBlocks = Array.from(messagesState.blocksById.values()).sort(sortBlocksByCreation)
 
     for (const block of orderedBlocks) {
-        const hasOriginMessage =
-            typeof block.compressMessageId === "string" &&
-            block.compressMessageId.length > 0 &&
-            messageIds.has(block.compressMessageId)
-
-        const hasOnChainCoverage = onChainCoverage(block, messageIds) !== null
-
-        if (!hasOriginMessage || !hasOnChainCoverage) {
-            block.active = false
-            block.deactivatedAt = now
-            block.deactivatedByBlockId = undefined
+        const activity = resolveCompressionBlockActivity(block, messageIds, now)
+        block.active = activity.active
+        if (activity.missingOrigin || !block.deactivatedByUser) {
+            block.deactivatedAt = activity.deactivatedAt
+            block.deactivatedByBlockId = activity.deactivatedByBlockId
+        } else if (block.deactivatedAt === undefined) {
+            block.deactivatedAt = activity.deactivatedAt
+        }
+        if (activity.missingOrigin) {
             missingOriginBlockIds.push(block.blockId)
             continue
         }
-
-        if (block.deactivatedByUser) {
-            block.active = false
-            if (block.deactivatedAt === undefined) {
-                block.deactivatedAt = now
-            }
-            continue
-        }
-
-        block.active = true
-        block.deactivatedAt = undefined
-        block.deactivatedByBlockId = undefined
+        if (!block.active) continue
         messagesState.activeBlockIds.add(block.blockId)
         if (messageIds.has(block.anchorMessageId)) {
             messagesState.activeByAnchorMessageId.set(block.anchorMessageId, block.blockId)
         }
     }
 
-    syncCompressionBlockMembership(state, messages)
+    syncCompressionMessageMembership(messagesState, messages)
 
     const nextActiveBlockIds = messagesState.activeBlockIds
     let deactivatedCount = 0
@@ -101,7 +165,13 @@ export const syncCompressionBlockMembership = (
     state: SessionState,
     messages: WithParts[],
 ): void => {
-    const messagesState = state.prune.messages
+    syncCompressionMessageMembership(state.prune.messages, messages)
+}
+
+export function syncCompressionMessageMembership(
+    messagesState: PruneMessagesState,
+    messages: WithParts[],
+): void {
     const allBlockIdMembership = new Map<string, Set<number>>()
     const activeBlockIdMembership = new Map<string, Set<number>>()
     for (const [messageId, entry] of messagesState.byMessageId) {

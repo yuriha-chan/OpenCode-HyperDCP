@@ -1,19 +1,20 @@
 import "./helpers/storage-env"
 import assert from "node:assert/strict"
-import { existsSync } from "node:fs"
 import fsPromises, { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { syncBuiltinESMExports } from "node:module"
 import { join } from "node:path"
 import test from "node:test"
-import { gzipSync } from "node:zlib"
 import { tool } from "@opencode-ai/plugin"
 import { getConfig, getInvalidConfigKeys, validateConfigTypes } from "../lib/config"
 import { STORAGE_DIR, getSessionFilePath } from "../lib/paths"
 import { resolveProtectedTool } from "../lib/protected-tools"
 import { createLeaveHousekeepingTool } from "../lib/housekeeping/tools"
+import { createHousekeepingRepository } from "../lib/housekeeping/repository"
+import { readHousekeepingEntry, readStagedMemo } from "../lib/housekeeping/reads"
 import { createEditMemoTool } from "../lib/set-memo"
 import { saveSessionStateStrict, type PersistedSessionState } from "../lib/state/persistence"
 import { readHousekeepingDraft } from "../lib/state/housekeeping-draft-store"
+import { sessionDirectory } from "../lib/state/housekeeping-files"
 import { createSessionState } from "../lib/state"
 import {
     createHousekeepingHarness,
@@ -32,14 +33,22 @@ async function writePersistedFixture(sessionID: string, fixture: PersistedSessio
     await writeFile(getSessionFilePath(sessionID), JSON.stringify(fixture), "utf-8")
 }
 
+async function memoWithStagedChanges(h: Awaited<ReturnType<typeof createHousekeepingHarness>>) {
+    const entry = await readHousekeepingEntry(h.ctx.state)
+    assert.ok(entry)
+    assert.ok(h.ctx.state.housekeeping)
+    return readStagedMemo(entry, h.ctx.state.housekeeping.staging)
+}
+
 async function assertLeaveGuardRejects(
     h: Awaited<ReturnType<typeof createHousekeepingHarness>>,
     action: () => Promise<unknown>,
 ): Promise<void> {
     const manifestBefore = await readPersistedFixture(h.sessionID)
-    const transaction = h.ctx.state.housekeeping
-    assert.ok(transaction)
-    const draftBefore = await readHousekeepingDraft(h.sessionID, transaction.draftRef)
+    const workspace = h.ctx.state.housekeeping
+    assert.ok(workspace)
+    const repository = createHousekeepingRepository()
+    const stagingBefore = await repository.readCheckpoint(h.sessionID, workspace.reference)
     const memoBefore = await h.readMemo()
 
     await assert.rejects(action, (error) => {
@@ -50,9 +59,12 @@ async function assertLeaveGuardRejects(
     })
 
     assert.deepEqual(await readPersistedFixture(h.sessionID), manifestBefore)
-    assert.deepEqual(await readHousekeepingDraft(h.sessionID, transaction.draftRef), draftBefore)
+    assert.deepEqual(
+        await repository.readCheckpoint(h.sessionID, workspace.reference),
+        stagingBefore,
+    )
     assert.equal(await h.readMemo(), memoBefore)
-    assert.equal(h.ctx.state.housekeeping?.id, transaction.id)
+    assert.equal(h.ctx.state.housekeeping?.reference.episodeId, workspace.reference.episodeId)
 }
 
 test("enter returns existing uncovered ranges and actionable housekeeping guidance", async (t) => {
@@ -916,6 +928,17 @@ test("leave applies compression and memo together and reopening after revert und
     assert.doesNotMatch(visibleText(await h.render()), /Investigate the parser boundary\./)
     assert.equal(await h.readMemo(), "# Transaction\nmemo")
     await h.guard("read")
+
+    const committedSavings = h.ctx.state.stats.totalPruneTokens
+    h.setHistory(beforeLeave)
+    await h.render()
+    await h.leave()
+    assert.equal(h.ctx.state.stats.totalPruneTokens, committedSavings)
+    await h.render()
+    assert.equal(h.ctx.state.stats.totalPruneTokens, committedSavings)
+    await h.restart()
+    assert.equal(h.ctx.state.stats.totalPruneTokens, committedSavings)
+    assert.equal(await h.readMemo(), "# Transaction\nmemo")
     h.assertSessionReads()
 })
 
@@ -1205,8 +1228,7 @@ test("edit_memo splits multiline text items at root and within nested topics", a
         ],
     })
 
-    const stagedDraft = await readHousekeepingDraft(h.sessionID, h.ctx.state.housekeeping!.draftRef)
-    assert.deepEqual(stagedDraft.memo, [
+    assert.deepEqual(await memoWithStagedChanges(h), [
         "root one",
         "root two",
         "root three",
@@ -1234,8 +1256,7 @@ test("edit_memo removes split lines independently by prefix at the root and in a
     await h.run("edit_memo", { action: "remove", path: "//beta" })
     await h.run("edit_memo", { action: "remove", path: "Plan//nested beta" })
 
-    const stagedDraft = await readHousekeepingDraft(h.sessionID, h.ctx.state.housekeeping!.draftRef)
-    assert.deepEqual(stagedDraft.memo, ["alpha", { topic: "Plan", items: ["nested alpha"] }])
+    assert.deepEqual(await memoWithStagedChanges(h), ["alpha", { topic: "Plan", items: ["nested alpha"] }])
     assert.equal(await h.readMemo(), "alpha\n# Plan\nnested alpha")
     await h.leave({ force: true })
 })
@@ -1244,9 +1265,7 @@ test("edit_memo rejects a duplicate introduced by splitting without changing the
     const h = await createHousekeepingHarness(t)
     await h.enter()
     await h.run("edit_memo", { action: "append", textItems: ["Draft memo."] })
-    const staged = structuredClone(
-        (await readHousekeepingDraft(h.sessionID, h.ctx.state.housekeeping!.draftRef)).memo,
-    )
+    const staged = await memoWithStagedChanges(h)
 
     await assert.rejects(
         h.run("edit_memo", { action: "append", textItems: ["Fresh line\nDraft memo."] }),
@@ -1254,7 +1273,7 @@ test("edit_memo rejects a duplicate introduced by splitting without changing the
     )
 
     assert.deepEqual(
-        (await readHousekeepingDraft(h.sessionID, h.ctx.state.housekeeping!.draftRef)).memo,
+        await memoWithStagedChanges(h),
         staged,
     )
     assert.equal(await h.readMemo(), "Draft memo.")
@@ -1710,154 +1729,8 @@ function recordOf(value: unknown): Record<string, unknown> | undefined {
         : undefined
 }
 
-type TestCheckpointRef =
-    | { kind: "snapshot"; snapshotId: string }
-    | { kind: "delta"; snapshotId: string; baseSnapshotId: string }
-
-const CHECKPOINT_REFERENCE_ERROR = /housekeeping|checkpoint|draft|delta|metadata|reference|kind/i
-
-function checkpointRef(value: unknown, label: string): TestCheckpointRef {
-    const ref = recordOf(value)
-    assert.ok(ref, `${label} must be persisted as a housekeeping draft reference`)
-    assert.ok(
-        ref.kind === "snapshot" || ref.kind === "delta",
-        `${label} must persist its reference kind`,
-    )
-    assert.ok(
-        typeof ref.snapshotId === "string" && ref.snapshotId.length > 0,
-        `${label} must persist a non-empty identifier`,
-    )
-    if (ref.kind === "delta") {
-        assert.ok(
-            typeof ref.baseSnapshotId === "string" && ref.baseSnapshotId.length > 0,
-            `${label} must persist its base snapshot identifier`,
-        )
-        return {
-            kind: "delta",
-            snapshotId: ref.snapshotId,
-            baseSnapshotId: ref.baseSnapshotId,
-        }
-    }
-    assert.equal(ref.baseSnapshotId, undefined, `${label} snapshot must not carry a base`)
-    return { kind: "snapshot", snapshotId: ref.snapshotId }
-}
-
-function snapshotRefId(value: unknown, label: string): string {
-    const ref = checkpointRef(value, label)
-    assert.equal(ref.kind, "snapshot", `${label} must be a snapshot reference`)
-    return ref.snapshotId
-}
-
-function deltaCheckpoint(value: unknown, label: string): TestCheckpointRef {
-    const ref = checkpointRef(value, label)
-    assert.equal(ref.kind, "delta", `${label} must be a delta reference`)
-    return ref
-}
-
-function housekeepingCheckpoints(transaction: Record<string, unknown>): TestCheckpointRef[] {
-    const refs = [
-        checkpointRef(transaction.baseRef, "transaction baseRef"),
-        checkpointRef(transaction.draftRef, "transaction draftRef"),
-    ]
-    const operationRefs = recordOf(transaction.operationDraftRefs)
-    if (operationRefs) {
-        for (const ref of Object.values(operationRefs))
-            refs.push(checkpointRef(ref, "operationDraftRefs entry"))
-    }
-    const completed = recordOf(transaction.completed)
-    if (completed) refs.push(checkpointRef(completed.committedDraftRef, "completedDraftRef"))
-    const unique = new Map<string, TestCheckpointRef>()
-    for (const ref of refs) unique.set(`${ref.kind}:${ref.snapshotId}`, ref)
-    return [...unique.values()]
-}
-
-function checkpointKeys(refs: TestCheckpointRef[]): string[] {
-    return refs
-        .map(
-            (ref) =>
-                `${ref.kind}:${ref.snapshotId}${
-                    ref.kind === "delta" ? `:${ref.baseSnapshotId}` : ""
-                }`,
-        )
-        .sort()
-}
-
 function housekeepingSnapshotDirectory(sessionID: string): string {
     return join(STORAGE_DIR, "housekeeping", encodeURIComponent(sessionID))
-}
-
-function housekeepingSnapshotPath(sessionID: string, snapshotId: string): string {
-    return join(housekeepingSnapshotDirectory(sessionID), `${snapshotId}.json.gz`)
-}
-
-function housekeepingDeltaPath(sessionID: string, snapshotId: string): string {
-    return join(housekeepingSnapshotDirectory(sessionID), `${snapshotId}.delta.json`)
-}
-
-function checkpointPath(sessionID: string, ref: TestCheckpointRef): string {
-    return ref.kind === "snapshot"
-        ? housekeepingSnapshotPath(sessionID, ref.snapshotId)
-        : housekeepingDeltaPath(sessionID, ref.snapshotId)
-}
-
-function finalPayloadWrites(paths: string[], sessionID: string): string[] {
-    const directory = housekeepingSnapshotDirectory(sessionID)
-    return paths.filter((path) => path.startsWith(directory) && !path.endsWith(".tmp"))
-}
-
-function assertDeltaOnlyWrite(paths: string[], sessionID: string): string {
-    const writes = finalPayloadWrites(paths, sessionID)
-    assert.deepEqual(
-        writes.filter((path) => path.endsWith(".json.gz")),
-        [],
-        "no gzip base may be written after entry",
-    )
-    const deltas = writes.filter((path) => path.endsWith(".delta.json"))
-    assert.equal(deltas.length, 1, "exactly one delta payload must be written")
-    return deltas[0]!
-}
-
-function stripCheckpointKinds(transaction: unknown): void {
-    const record = recordOf(transaction)
-    if (!record) return
-    for (const key of ["baseRef", "draftRef"]) {
-        const ref = recordOf(record[key])
-        if (!ref) continue
-        delete ref.kind
-        delete ref.baseSnapshotId
-    }
-    const operationRefs = recordOf(record.operationDraftRefs)
-    if (operationRefs) {
-        for (const value of Object.values(operationRefs)) {
-            const ref = recordOf(value)
-            if (!ref) continue
-            delete ref.kind
-            delete ref.baseSnapshotId
-        }
-    }
-    const completed = recordOf(record.completed)
-    const committed = recordOf(completed?.committedDraftRef)
-    if (committed) {
-        delete committed.kind
-        delete committed.baseSnapshotId
-    }
-}
-
-function rebaseDeltaCheckpoints(transaction: unknown, baseSnapshotId: string): void {
-    const record = recordOf(transaction)
-    if (!record) return
-    const draft = recordOf(record.draftRef)
-    if (draft) draft.baseSnapshotId = baseSnapshotId
-    const operationRefs = recordOf(record.operationDraftRefs)
-    if (operationRefs) {
-        for (const value of Object.values(operationRefs)) {
-            const ref = recordOf(value)
-            if (ref) ref.baseSnapshotId = baseSnapshotId
-        }
-    }
-    const completed = recordOf(record.completed)
-    const committed = recordOf(completed?.committedDraftRef)
-    if (committed) committed.baseSnapshotId = baseSnapshotId
 }
 
 function liveCheckpointSummary(state: ReturnType<typeof createSessionState>) {
@@ -1913,152 +1786,12 @@ function instrumentWritePaths(): { paths: string[]; restore: () => void } {
     }
 }
 
-function failSnapshotWrites(
-    sessionID: string,
-    stage: "writeFile" | "rename",
-): { restore: () => void } {
-    const directory = housekeepingSnapshotDirectory(sessionID)
-    const originalWriteFile = fsPromises.writeFile
-    const originalRename = fsPromises.rename
-    const failure = () => {
-        const error = new Error("simulated housekeeping snapshot write failure")
-        ;(error as NodeJS.ErrnoException).code = "EIO"
-        throw error
-    }
-    if (stage === "writeFile") {
-        fsPromises.writeFile = (async (path: any, ...args: any[]) => {
-            if (String(path).startsWith(directory)) failure()
-            return originalWriteFile(path, ...args)
-        }) as typeof fsPromises.writeFile
-    } else {
-        fsPromises.rename = (async (from: any, to: any, ...args: any[]) => {
-            if (String(to).startsWith(directory)) failure()
-            return originalRename(from, to, ...args)
-        }) as typeof fsPromises.rename
-    }
-    syncBuiltinESMExports()
-    return {
-        restore() {
-            fsPromises.writeFile = originalWriteFile
-            fsPromises.rename = originalRename
-            syncBuiltinESMExports()
-        },
-    }
-}
-
-test("external checkpoint metadata stores draft references instead of embedded payloads", async (t) => {
-    const h = await createHousekeepingHarness(t)
-    await h.enter()
-
-    let manifest = await readPersistedFixture(h.sessionID)
-    let active = recordOf(manifest.housekeeping)
-    assert.ok(active, "active housekeeping metadata must be persisted")
-    const baseRef = checkpointRef(active.baseRef, "active transaction baseRef")
-    assert.equal(baseRef.kind, "snapshot")
-    const entryDraftRef = checkpointRef(active.draftRef, "active transaction draftRef")
-    assert.deepEqual(
-        entryDraftRef,
-        baseRef,
-        "entry must reuse the base snapshot when the draft is identical",
-    )
-    for (const embedded of ["base", "draft", "operationDrafts"])
-        assert.equal(active[embedded], undefined, `active metadata must not embed ${embedded}`)
-    for (const ref of [baseRef, entryDraftRef])
-        assert.ok(
-            existsSync(checkpointPath(h.sessionID, ref)),
-            `checkpoint ${ref.snapshotId} must exist`,
-        )
-
-    const runtime = recordOf(h.ctx.state.housekeeping)
-    assert.ok(runtime, "active runtime transaction metadata must be present")
-    assert.deepEqual(checkpointRef(runtime.baseRef, "runtime baseRef"), baseRef)
-    assert.deepEqual(checkpointRef(runtime.draftRef, "runtime draftRef"), entryDraftRef)
-    for (const embedded of ["base", "draft", "operationDrafts"])
-        assert.equal(runtime[embedded], undefined, `runtime metadata must not embed ${embedded}`)
-
-    await h.run("edit_memo", { action: "append", textItems: ["External checkpoint draft."] })
-
-    manifest = await readPersistedFixture(h.sessionID)
-    active = recordOf(manifest.housekeeping)
-    assert.ok(active)
-    const editedBaseRef = checkpointRef(active.baseRef, "edited transaction baseRef")
-    const editedDraftRef = checkpointRef(active.draftRef, "edited transaction draftRef")
-    assert.deepEqual(editedBaseRef, baseRef, "mutation must keep the base snapshot unchanged")
-    assert.equal(editedDraftRef.kind, "delta")
-    assert.equal(editedDraftRef.baseSnapshotId, baseRef.snapshotId)
-    assert.notEqual(
-        editedDraftRef.snapshotId,
-        entryDraftRef.snapshotId,
-        "mutation must publish a new working delta checkpoint",
-    )
-    const operationRefs = recordOf(active.operationDraftRefs)
-    assert.ok(operationRefs, "operation checkpoints must be persisted as references")
-    const operationCheckpoints = Object.values(operationRefs).map((ref) =>
-        checkpointRef(ref, "operationDraftRefs entry"),
-    )
-    assert.ok(
-        operationCheckpoints.some(
-            (ref) => ref.kind === "delta" && ref.snapshotId === editedDraftRef.snapshotId,
-        ),
-        "the working draft reference must be reused for its operation checkpoint",
-    )
-    for (const ref of operationCheckpoints) {
-        assert.equal(ref.kind, "delta")
-        assert.equal(ref.baseSnapshotId, baseRef.snapshotId)
-    }
-    assert.equal(active.operationDrafts, undefined)
-
-    await h.leave({ force: true })
-
-    manifest = await readPersistedFixture(h.sessionID)
-    assert.equal(manifest.housekeeping, null)
-    const history = manifest.housekeepingHistory
-    assert.ok(Array.isArray(history) && history.length === 1)
-    const completed = recordOf(history[0])
-    assert.ok(completed)
-    assert.deepEqual(checkpointRef(completed.baseRef, "completed baseRef"), baseRef)
-    for (const embedded of ["base", "draft", "operationDrafts", "committedDraft"])
-        assert.equal(
-            completed[embedded],
-            undefined,
-            `completed metadata must not embed ${embedded}`,
-        )
-    const completedMetadata = recordOf(completed.completed)
-    assert.ok(completedMetadata, "completed marker must be persisted")
-    const committedRef = deltaCheckpoint(completedMetadata.committedDraftRef, "completedDraftRef")
-    assert.equal(committedRef.baseSnapshotId, baseRef.snapshotId)
-    assert.deepEqual(
-        deltaCheckpoint(completed.draftRef, "completed draftRef"),
-        committedRef,
-        "leave must reuse the final draft reference for both positions",
-    )
-    assert.ok(existsSync(checkpointPath(h.sessionID, committedRef)))
-
-    const runtimeCompleted = recordOf(h.ctx.state.housekeepingHistory[0])
-    assert.ok(runtimeCompleted)
-    assert.deepEqual(checkpointRef(runtimeCompleted.baseRef, "runtime completed baseRef"), baseRef)
-    assert.deepEqual(
-        deltaCheckpoint(
-            recordOf(runtimeCompleted.completed)?.committedDraftRef,
-            "runtime committedDraftRef",
-        ),
-        committedRef,
-    )
-})
-
-test("external checkpoint restart and intact render read no checkpoint payloads", async (t) => {
+test("intact completed restart and render do not load housekeeping details", async (t) => {
     const h = await createHousekeepingHarness(t)
     await h.enter()
     await h.run("edit_memo", { action: "append", textItems: ["Cold historical memo."] })
     await h.leave({ force: true })
     h.addText("after-checkpoint", "Ordinary work after housekeeping.", "user")
-
-    const manifest = await readPersistedFixture(h.sessionID)
-    const transaction = recordOf(manifest.housekeepingHistory?.[0])
-    assert.ok(transaction, "completed transaction metadata must be persisted")
-    const checkpoints = housekeepingCheckpoints(transaction)
-    assert.ok(checkpoints.length > 0, "completed transaction must reference checkpoint payloads")
-    for (const ref of checkpoints) assert.ok(existsSync(checkpointPath(h.sessionID, ref)))
 
     const reads = instrumentReadPaths()
     try {
@@ -2076,17 +1809,15 @@ test("external checkpoint restart and intact render read no checkpoint payloads"
     assert.equal(await h.readMemo(), "Cold historical memo.")
 })
 
-test("external checkpoint ordinary strict save does not rewrite checkpoint payloads", async (t) => {
+test("ordinary strict save preserves housekeeping detail references without rewriting them", async (t) => {
     const h = await createHousekeepingHarness(t)
     await h.enter()
     await h.run("edit_memo", { action: "append", textItems: ["Strict save memo."] })
     await h.leave({ force: true })
 
     const before = await readPersistedFixture(h.sessionID)
-    const transaction = recordOf(before.housekeepingHistory?.[0])
-    assert.ok(transaction)
-    const beforeRefs = housekeepingCheckpoints(transaction)
-    for (const ref of beforeRefs) assert.ok(existsSync(checkpointPath(h.sessionID, ref)))
+    const beforeEpisode = recordOf(before.housekeepingHistory?.[0])
+    assert.ok(beforeEpisode)
 
     const writes = instrumentWritePaths()
     try {
@@ -2106,11 +1837,13 @@ test("external checkpoint ordinary strict save does not rewrite checkpoint paylo
         (after.revision ?? 0) > (before.revision ?? 0),
         "strict save must persist the manifest",
     )
-    const afterTransaction = recordOf(after.housekeepingHistory?.[0])
-    assert.ok(afterTransaction)
+    const afterEpisode = recordOf(after.housekeepingHistory?.[0])
+    assert.ok(afterEpisode)
+    for (const key of ["reference", "entryCheckpoint", "operations"] as const)
+        assert.deepEqual(afterEpisode[key], beforeEpisode[key])
     assert.deepEqual(
-        checkpointKeys(housekeepingCheckpoints(afterTransaction)),
-        checkpointKeys(beforeRefs),
+        recordOf(afterEpisode.completed)?.application,
+        recordOf(beforeEpisode.completed)?.application,
     )
 })
 
@@ -2123,84 +1856,50 @@ for (const failure of ["missing", "corrupt"] as const) {
         await h.run("edit_memo", { action: "append", textItems: ["Memo A."] })
         await h.leave({ force: true })
         const afterA = structuredClone(h.history)
+        const episodeAId = h.ctx.state.housekeepingHistory.at(-1)!.id
 
         await h.enter()
         await h.run("edit_memo", { action: "append", textItems: ["Memo B."] })
         await h.leave({ force: true })
-
+        const episodeBId = h.ctx.state.housekeepingHistory.at(-1)!.id
         const manifest = await readPersistedFixture(h.sessionID)
-        const transactions = manifest.housekeepingHistory ?? []
-        assert.equal(transactions.length, 2)
-        const transactionA = recordOf(transactions[0])
-        const transactionB = recordOf(transactions[1])
-        assert.ok(transactionA && transactionB)
-        const baseARef = checkpointRef(transactionA.baseRef, "transaction A baseRef")
-        const baseBRef = checkpointRef(transactionB.baseRef, "transaction B baseRef")
-        assert.equal(baseARef.kind, "snapshot")
-        assert.equal(baseBRef.kind, "snapshot")
-        const draftARef = deltaCheckpoint(transactionA.draftRef, "transaction A draftRef")
-        assert.equal(draftARef.baseSnapshotId, baseARef.snapshotId)
-        assert.notEqual(baseARef.snapshotId, baseBRef.snapshotId)
-        assert.notEqual(baseARef.snapshotId, draftARef.snapshotId)
-        assert.ok(existsSync(checkpointPath(h.sessionID, baseARef)))
-        assert.ok(existsSync(checkpointPath(h.sessionID, baseBRef)))
+        assert.equal(manifest.housekeepingHistory?.length, 2)
 
-        if (failure === "missing") {
-            await rm(checkpointPath(h.sessionID, baseARef), { force: true })
-        } else {
-            await writeFile(
-                checkpointPath(h.sessionID, baseARef),
-                gzipSync(Buffer.from('{"prune":', "utf-8")),
-            )
-        }
+        const failureError = new Error(`simulated ${failure} application`)
+        const repository = createHousekeepingRepository()
+        const realReadApplication = repository.readApplication.bind(repository)
+        const realReadEpisodeIds: string[] = []
+        const readApplication = t.mock.method(
+            repository,
+            "readApplication",
+            async (...args: Parameters<typeof repository.readApplication>) => {
+                if (args[1].episodeId === episodeAId) throw failureError
+                realReadEpisodeIds.push(args[1].episodeId)
+                return realReadApplication(...args)
+            },
+        )
+        t.after(() => readApplication.mock.restore())
+        h.ctx.housekeepingRepository = repository
 
         h.setHistory(original)
         const manifestBefore = await readFile(getSessionFilePath(h.sessionID), "utf-8")
         const liveBefore = liveCheckpointSummary(h.ctx.state)
-        await assert.rejects(
-            h.render(),
-            /snapshot|delta|draft|not found|malformed|invalid|compressed/i,
-        )
+        await assert.rejects(h.readMemo(), (error) => error === failureError)
         assert.equal(await readFile(getSessionFilePath(h.sessionID), "utf-8"), manifestBefore)
         assert.deepEqual(liveCheckpointSummary(h.ctx.state), liveBefore)
+        assert.ok(
+            readApplication.mock.calls.some(
+                (call) => call.arguments[1].episodeId === episodeAId,
+            ),
+        )
+        assert.ok(realReadEpisodeIds.includes(episodeBId))
 
         h.setHistory(afterA)
-        await h.render()
         assert.equal(await h.readMemo(), "Memo A.")
     })
 }
 
-test("missing required completed-transaction draft reference rejects repeated renders until the manifest is repaired", async (t) => {
-    const h = await createHousekeepingHarness(t)
-    await h.enter()
-    await h.run("edit_memo", { action: "append", textItems: ["Recovery memo."] })
-    await h.leave({ force: true })
-
-    const originalManifest = await readFile(getSessionFilePath(h.sessionID), "utf-8")
-    const manifest = JSON.parse(originalManifest) as PersistedSessionState
-    const completed = recordOf(manifest.housekeepingHistory?.[0])
-    assert.ok(completed, "completed transaction metadata must be persisted")
-    snapshotRefId(completed.baseRef, "completed transaction baseRef")
-    delete completed.baseRef
-    await writePersistedFixture(h.sessionID, manifest)
-    const corruptedManifest = await readFile(getSessionFilePath(h.sessionID), "utf-8")
-    const liveBefore = liveCheckpointSummary(createSessionState())
-
-    await assert.rejects(h.restart(), /housekeeping|checkpoint|draft|metadata/i)
-    assert.equal(await readFile(getSessionFilePath(h.sessionID), "utf-8"), corruptedManifest)
-    assert.deepEqual(liveCheckpointSummary(h.ctx.state), liveBefore)
-
-    await assert.rejects(h.render(), /housekeeping|checkpoint|draft|metadata/i)
-    assert.equal(await readFile(getSessionFilePath(h.sessionID), "utf-8"), corruptedManifest)
-    assert.deepEqual(liveCheckpointSummary(h.ctx.state), liveBefore)
-
-    await writeFile(getSessionFilePath(h.sessionID), originalManifest, "utf-8")
-    await h.render()
-    assert.equal(await h.readMemo(), "Recovery memo.")
-    h.assertSessionReads()
-})
-
-test("missing first-operation checkpoint reference rejects active recovery instead of using base", async (t) => {
+test("unavailable first-operation checkpoint rejects recovery without using the entry checkpoint", async (t) => {
     const h = await createHousekeepingHarness(t)
     await h.enter()
     await h.run("edit_memo", { action: "append", textItems: ["First checkpoint."] })
@@ -2208,309 +1907,76 @@ test("missing first-operation checkpoint reference rejects active recovery inste
     await h.run("edit_memo", { action: "append", textItems: ["Second checkpoint."] })
 
     const manifest = await readPersistedFixture(h.sessionID)
-    const active = recordOf(manifest.housekeeping)
-    assert.ok(active, "active transaction metadata must be persisted")
-    const transactionId = active.id
-    assert.equal(typeof transactionId, "string")
-    const historyEntry = (manifest.housekeepingHistory ?? [])
-        .map(recordOf)
-        .find((entry) => entry?.id === transactionId)
-    assert.ok(historyEntry, "active transaction must also be persisted in history")
-    const order = active.operationOrder
-    assert.ok(Array.isArray(order) && order.length >= 2)
-    const firstOperation = order[0]
-    assert.equal(typeof firstOperation, "string")
-    const activeRefs = recordOf(active.operationDraftRefs)
-    const historyRefs = recordOf(historyEntry.operationDraftRefs)
-    assert.ok(activeRefs && historyRefs)
-    assert.ok(activeRefs[firstOperation], "first operation must start with a checkpoint reference")
-    assert.ok(historyRefs[firstOperation], "history must hold the first operation checkpoint")
-    delete activeRefs[firstOperation]
-    delete historyRefs[firstOperation]
-    await writePersistedFixture(h.sessionID, manifest)
+    const episode = recordOf(manifest.housekeepingHistory?.[0])
+    assert.ok(episode)
+    const operations = episode.operations
+    assert.ok(Array.isArray(operations) && operations.length >= 2)
+    const firstCheckpoint = recordOf(recordOf(operations[0])?.checkpoint)
+    const secondCheckpoint = recordOf(recordOf(operations[1])?.checkpoint)
+    assert.ok(firstCheckpoint && secondCheckpoint)
+    const firstCheckpointId = firstCheckpoint.id
+    const secondCheckpointId = secondCheckpoint.id
+    assert.equal(typeof firstCheckpointId, "string")
+    assert.equal(typeof secondCheckpointId, "string")
+    assert.notEqual(firstCheckpointId, secondCheckpointId)
+
+    const failure = new Error("first operation checkpoint unavailable")
+    const repository = createHousekeepingRepository()
+    const realReadCheckpoint = repository.readCheckpoint.bind(repository)
+    const readCheckpoint = t.mock.method(
+        repository,
+        "readCheckpoint",
+        async (...args: Parameters<typeof repository.readCheckpoint>) => {
+            if (args[1].checkpoint.id === firstCheckpointId) throw failure
+            return realReadCheckpoint(...args)
+        },
+    )
+    t.after(() => readCheckpoint.mock.restore())
+    h.ctx.housekeepingRepository = repository
 
     await h.restart()
+    assert.equal(await h.readMemo(), "First checkpoint.\nSecond checkpoint.")
     h.setHistory(afterFirstOperation)
     const manifestBefore = await readFile(getSessionFilePath(h.sessionID), "utf-8")
     const liveBefore = liveCheckpointSummary(h.ctx.state)
 
-    await assert.rejects(h.render(), /housekeeping|checkpoint|draft|metadata/i)
+    await assert.rejects(h.readMemo(), (error) => error === failure)
     assert.equal(await readFile(getSessionFilePath(h.sessionID), "utf-8"), manifestBefore)
     assert.deepEqual(liveCheckpointSummary(h.ctx.state), liveBefore)
+    assert.ok(
+        readCheckpoint.mock.calls.some(
+            (call) => call.arguments[1].checkpoint.id === firstCheckpointId,
+        ),
+    )
     h.assertSessionReads()
 })
 
-for (const stage of ["writeFile", "rename"] as const) {
-    test(`external checkpoint ${stage} delta write failure leaves published state unchanged and retry succeeds`, async (t) => {
-        const h = await createHousekeepingHarness(t)
-        await h.enter()
-        const activeBefore = recordOf((await readPersistedFixture(h.sessionID)).housekeeping)
-        assert.ok(activeBefore)
-        const baseRef = checkpointRef(activeBefore.baseRef, "entry baseRef")
-        assert.equal(baseRef.kind, "snapshot")
-        const manifestBefore = await readFile(getSessionFilePath(h.sessionID), "utf-8")
-        const liveBefore = liveCheckpointSummary(h.ctx.state)
-        const identity = {
-            callID: "checkpoint-failure-retry",
-            messageID: "checkpoint-failure-retry-message",
-        }
-
-        const failure = failSnapshotWrites(h.sessionID, stage)
-        try {
-            await assert.rejects(
-                h.run(
-                    "edit_memo",
-                    { action: "append", textItems: ["Retried checkpoint memo."] },
-                    identity,
-                ),
-                /checkpoint|draft|delta|EIO|write|rename/i,
-            )
-        } finally {
-            failure.restore()
-        }
-
-        assert.equal(await readFile(getSessionFilePath(h.sessionID), "utf-8"), manifestBefore)
-        assert.deepEqual(liveCheckpointSummary(h.ctx.state), liveBefore)
-
-        const retry = await h.run(
-            "edit_memo",
-            { action: "append", textItems: ["Retried checkpoint memo."] },
-            identity,
-        )
-        assert.ok(retry.length > 0)
-        assert.equal(await h.readMemo(), "Retried checkpoint memo.")
-        const activeAfter = recordOf((await readPersistedFixture(h.sessionID)).housekeeping)
-        assert.ok(activeAfter)
-        const draftRefAfter = deltaCheckpoint(activeAfter.draftRef, "retried draftRef")
-        assert.equal(draftRefAfter.baseSnapshotId, baseRef.snapshotId)
-        assert.ok(existsSync(checkpointPath(h.sessionID, draftRefAfter)))
-        const operationRefs = recordOf(activeAfter.operationDraftRefs)
-        assert.ok(operationRefs, "retry must store its operation checkpoint reference")
-        for (const ref of Object.values(operationRefs)) {
-            const checkpoint = deltaCheckpoint(ref, "retried operation checkpoint")
-            assert.equal(checkpoint.baseSnapshotId, baseRef.snapshotId)
-        }
-        await h.leave({ force: true })
-        assert.equal(await h.readMemo(), "Retried checkpoint memo.")
-    })
-}
-
-test("entry writes exactly one gzip base and reuses it without a todo delta", async (t) => {
-    const h = await createHousekeepingHarness(t)
-    const writes = instrumentWritePaths()
-    try {
-        await h.enter()
-    } finally {
-        writes.restore()
-    }
-
-    const payloadWrites = finalPayloadWrites(writes.paths, h.sessionID)
-    assert.equal(
-        payloadWrites.filter((path) => path.endsWith(".json.gz")).length,
-        1,
-        "entry must write exactly one gzip base",
-    )
-    assert.equal(
-        payloadWrites.filter((path) => path.endsWith(".delta.json")).length,
-        0,
-        "entry without todos must not write a delta",
-    )
-
-    const active = recordOf((await readPersistedFixture(h.sessionID)).housekeeping)
-    assert.ok(active)
-    const baseRef = checkpointRef(active.baseRef, "entry baseRef")
-    assert.equal(baseRef.kind, "snapshot")
-    assert.deepEqual(checkpointRef(active.draftRef, "entry draftRef"), baseRef)
-    assert.ok(existsSync(checkpointPath(h.sessionID, baseRef)))
-    assert.deepEqual(active.operationDraftRefs, {})
-})
-
-test("entry stores an optional todo checkpoint as a base-relative delta", async (t) => {
+test("entry exposes returned todo data through the working memo", async (t) => {
     const h = await createHousekeepingHarness(t)
     const todos = [{ id: "todo-delta", status: "pending" }]
     h.todo.mock.mockImplementationOnce(async () => ({ data: todos }))
-    const writes = instrumentWritePaths()
-    try {
-        await h.enter()
-    } finally {
-        writes.restore()
-    }
-
-    const payloadWrites = finalPayloadWrites(writes.paths, h.sessionID)
-    assert.equal(
-        payloadWrites.filter((path) => path.endsWith(".json.gz")).length,
-        1,
-        "entry must write exactly one gzip base even when todos are stored",
-    )
-    const deltaWrites = payloadWrites.filter((path) => path.endsWith(".delta.json"))
-    assert.equal(deltaWrites.length, 1, "todo checkpoint must be stored as one delta")
-
-    const active = recordOf((await readPersistedFixture(h.sessionID)).housekeeping)
-    assert.ok(active)
-    const baseRef = checkpointRef(active.baseRef, "entry baseRef")
-    assert.equal(baseRef.kind, "snapshot")
-    const draftRef = deltaCheckpoint(active.draftRef, "todo draftRef")
-    assert.equal(draftRef.baseSnapshotId, baseRef.snapshotId)
-    assert.equal(checkpointPath(h.sessionID, draftRef), deltaWrites[0])
-
-    const envelope = JSON.parse(await readFile(checkpointPath(h.sessionID, draftRef), "utf-8"))
-    assert.equal(envelope.baseSnapshotId, baseRef.snapshotId)
-    assert.ok(Array.isArray(envelope.changes) && envelope.changes.length > 0)
+    await h.enter()
     assert.equal(await h.readMemo(), `# Todo status\n${JSON.stringify(todos)}`)
 })
 
-test("tool operations write base-relative deltas and read only the base plus working delta", async (t) => {
-    const h = await createHousekeepingHarness(t)
-    await h.enter()
-    const activeAfterEntry = recordOf((await readPersistedFixture(h.sessionID)).housekeeping)
-    assert.ok(activeAfterEntry)
-    const baseRef = checkpointRef(activeAfterEntry.baseRef, "entry baseRef")
-
-    const firstWrites = instrumentWritePaths()
-    try {
-        await h.run(
-            "edit_memo",
-            { action: "append", textItems: ["Delta operation one."] },
-            { callID: "delta-op-1", messageID: "delta-op-1-message" },
-        )
-    } finally {
-        firstWrites.restore()
-    }
-    assertDeltaOnlyWrite(firstWrites.paths, h.sessionID)
-
-    let active = recordOf((await readPersistedFixture(h.sessionID)).housekeeping)
-    assert.ok(active)
-    assert.deepEqual(checkpointRef(active.baseRef, "operation baseRef"), baseRef)
-    const firstDraftRef = deltaCheckpoint(active.draftRef, "first operation draftRef")
-    assert.equal(firstDraftRef.baseSnapshotId, baseRef.snapshotId)
-    const firstOperationRefs = recordOf(active.operationDraftRefs)
-    assert.ok(firstOperationRefs)
-    assert.deepEqual(
-        deltaCheckpoint(
-            firstOperationRefs["delta-op-1-message\0delta-op-1"],
-            "first operation ref",
-        ),
-        firstDraftRef,
-    )
-
-    const reads = instrumentReadPaths()
-    const secondWrites = instrumentWritePaths()
-    try {
-        await h.run(
-            "edit_memo",
-            { action: "append", textItems: ["Delta operation two."] },
-            { callID: "delta-op-2", messageID: "delta-op-2-message" },
-        )
-    } finally {
-        secondWrites.restore()
-        reads.restore()
-    }
-    assertDeltaOnlyWrite(secondWrites.paths, h.sessionID)
-
-    const directory = housekeepingSnapshotDirectory(h.sessionID)
-    const payloadReads = reads.paths.filter((path) => path.startsWith(directory))
-    assert.deepEqual(
-        payloadReads.sort(),
-        [
-            housekeepingSnapshotPath(h.sessionID, baseRef.snapshotId),
-            checkpointPath(h.sessionID, firstDraftRef),
-        ].sort(),
-        "one operation may read only its base and working delta",
-    )
-
-    active = recordOf((await readPersistedFixture(h.sessionID)).housekeeping)
-    assert.ok(active)
-    const secondDraftRef = deltaCheckpoint(active.draftRef, "second operation draftRef")
-    assert.equal(secondDraftRef.baseSnapshotId, baseRef.snapshotId)
-    assert.notEqual(secondDraftRef.snapshotId, firstDraftRef.snapshotId)
-    const secondOperationRefs = recordOf(active.operationDraftRefs)
-    assert.ok(secondOperationRefs)
-    assert.deepEqual(
-        deltaCheckpoint(
-            secondOperationRefs["delta-op-2-message\0delta-op-2"],
-            "second operation ref",
-        ),
-        secondDraftRef,
-    )
-})
-
-test("housekeeping commands write base-relative deltas and reuse their operation ref", async (t) => {
+test("memo set command replaces the working memo during housekeeping", async (t) => {
     const h = await createHousekeepingHarness(t)
     await h.enter()
     await h.run("edit_memo", { action: "append", textItems: ["Before command."] })
-    const activeBefore = recordOf((await readPersistedFixture(h.sessionID)).housekeeping)
-    assert.ok(activeBefore)
-    const baseRef = checkpointRef(activeBefore.baseRef, "command baseRef")
-
-    const writes = instrumentWritePaths()
-    try {
-        await h.command("memo set Command memo.")
-    } finally {
-        writes.restore()
-    }
-    assertDeltaOnlyWrite(writes.paths, h.sessionID)
-
-    const active = recordOf((await readPersistedFixture(h.sessionID)).housekeeping)
-    assert.ok(active)
-    const draftRef = deltaCheckpoint(active.draftRef, "command draftRef")
-    assert.equal(draftRef.baseSnapshotId, baseRef.snapshotId)
-    const order = active.operationOrder
-    assert.ok(Array.isArray(order) && order.length > 0)
-    const operationId = order.at(-1)
-    assert.equal(typeof operationId, "string")
-    const operationRefs = recordOf(active.operationDraftRefs)
-    assert.ok(operationRefs)
-    assert.deepEqual(
-        deltaCheckpoint(operationRefs[operationId as string], "command operation ref"),
-        draftRef,
-    )
-    const records = active.operationRecords
-    assert.ok(Array.isArray(records))
-    const record = recordOf(records.at(-1))
-    assert.ok(record)
-    assert.equal(record.tool, "command:memo")
+    await h.command("memo set Command memo.")
     assert.equal(await h.readMemo(), "Command memo.")
 })
 
-test("leave writes a final base-relative delta and reuses it for completed metadata", async (t) => {
+test("leave retains accumulated memo text", async (t) => {
     const h = await createHousekeepingHarness(t)
     await h.enter()
     await h.run("edit_memo", { action: "append", textItems: ["Alpha"] })
     await h.run("edit_memo", { action: "append", textItems: ["Beta"] })
-    const activeBefore = recordOf((await readPersistedFixture(h.sessionID)).housekeeping)
-    assert.ok(activeBefore)
-    const baseRef = checkpointRef(activeBefore.baseRef, "leave baseRef")
-
-    const writes = instrumentWritePaths()
-    try {
-        await h.leave({ force: true })
-    } finally {
-        writes.restore()
-    }
-    assertDeltaOnlyWrite(writes.paths, h.sessionID)
-
-    const manifest = await readPersistedFixture(h.sessionID)
-    assert.equal(manifest.housekeeping, null)
-    const completed = recordOf(manifest.housekeepingHistory?.at(-1))
-    assert.ok(completed)
-    assert.deepEqual(checkpointRef(completed.baseRef, "completed baseRef"), baseRef)
-    const completedDraftRef = deltaCheckpoint(completed.draftRef, "completed draftRef")
-    assert.equal(completedDraftRef.baseSnapshotId, baseRef.snapshotId)
-    const completedMetadata = recordOf(completed.completed)
-    assert.ok(completedMetadata)
-    const committedRef = deltaCheckpoint(
-        completedMetadata.committedDraftRef,
-        "completed committedDraftRef",
-    )
-    assert.deepEqual(committedRef, completedDraftRef)
-    assert.ok(existsSync(checkpointPath(h.sessionID, committedRef)))
-    for (const ref of housekeepingCheckpoints(completed)) {
-        if (ref.kind === "delta") assert.equal(ref.baseSnapshotId, baseRef.snapshotId)
-    }
+    await h.leave({ force: true })
     assert.equal(await h.readMemo(), "Alpha\nBeta")
 })
 
-test("restart and operation cuts restore delta checkpoints and retry exact results", async (t) => {
+test("restart and operation cuts restore staged edits and saved tool results", async (t) => {
     const h = await createHousekeepingHarness(t)
     await h.enter()
     const afterEntry = structuredClone(h.history)
@@ -2563,230 +2029,221 @@ test("restart and operation cuts restore delta checkpoints and retry exact resul
     assert.equal(await h.readMemo(), "Alpha\nBeta")
 })
 
-test("obsolete earlier operation delta can be removed without breaking later checkpoints", async (t) => {
+test("later operation checkpoint remains usable when an earlier checkpoint is unavailable", async (t) => {
     const h = await createHousekeepingHarness(t)
     await h.enter()
     await h.run("edit_memo", { action: "append", textItems: ["Alpha"] })
-    const afterFirst = recordOf((await readPersistedFixture(h.sessionID)).housekeeping)
-    assert.ok(afterFirst)
-    const firstDraftRef = deltaCheckpoint(afterFirst.draftRef, "first operation draftRef")
-    const firstDraftPath = checkpointPath(h.sessionID, firstDraftRef)
-    assert.ok(existsSync(firstDraftPath))
-
+    const alphaReference = structuredClone(h.ctx.state.housekeeping!.reference)
+    const alphaCheckpointId = alphaReference.checkpoint.id
     await h.run("edit_memo", { action: "append", textItems: ["Beta"] })
-    const afterSecond = recordOf((await readPersistedFixture(h.sessionID)).housekeeping)
-    assert.ok(afterSecond)
-    const secondDraftRef = deltaCheckpoint(afterSecond.draftRef, "second operation draftRef")
-    assert.notEqual(secondDraftRef.snapshotId, firstDraftRef.snapshotId)
+    const betaReference = structuredClone(h.ctx.state.housekeeping!.reference)
+    assert.notEqual(betaReference.checkpoint.id, alphaCheckpointId)
 
-    await rm(firstDraftPath)
+    let alphaReads = 0
+    const repository = createHousekeepingRepository()
+    const realReadCheckpoint = repository.readCheckpoint.bind(repository)
+    const readCheckpoint = t.mock.method(
+        repository,
+        "readCheckpoint",
+        async (...args: Parameters<typeof repository.readCheckpoint>) => {
+            if (args[1].checkpoint.id === alphaCheckpointId) {
+                alphaReads++
+                throw new Error("earlier operation checkpoint unavailable")
+            }
+            return realReadCheckpoint(...args)
+        },
+    )
+    t.after(() => readCheckpoint.mock.restore())
+    h.ctx.housekeepingRepository = repository
+
     await h.restart()
     assert.equal(await h.readMemo(), "Alpha\nBeta")
+    assert.equal(alphaReads, 0)
 
     await h.leave({ force: true })
     await h.restart()
     assert.equal(await h.readMemo(), "Alpha\nBeta")
+    assert.equal(alphaReads, 0)
 })
 
-test("old reference metadata without kind rejects repeated initialization until repaired", async (t) => {
-    const h = await createHousekeepingHarness(t)
-    await h.enter()
-    await h.run("edit_memo", { action: "append", textItems: ["Legacy reference memo."] })
-
-    const originalManifest = await readFile(getSessionFilePath(h.sessionID), "utf-8")
-    const manifest = JSON.parse(originalManifest) as PersistedSessionState
-    stripCheckpointKinds(manifest.housekeeping)
-    for (const entry of manifest.housekeepingHistory ?? []) stripCheckpointKinds(recordOf(entry))
-    await writePersistedFixture(h.sessionID, manifest)
-    const corruptedManifest = await readFile(getSessionFilePath(h.sessionID), "utf-8")
-
-    await assert.rejects(h.restart(), CHECKPOINT_REFERENCE_ERROR)
-    assert.equal(await readFile(getSessionFilePath(h.sessionID), "utf-8"), corruptedManifest)
-    await assert.rejects(h.render(), CHECKPOINT_REFERENCE_ERROR)
-    assert.equal(await readFile(getSessionFilePath(h.sessionID), "utf-8"), corruptedManifest)
-
-    await writeFile(getSessionFilePath(h.sessionID), originalManifest, "utf-8")
-    await h.render()
-    assert.equal(await h.readMemo(), "Legacy reference memo.")
-})
-
-test("cross-transaction delta base references reject metadata before payload hydration", async (t) => {
-    const h = await createHousekeepingHarness(t)
-    await h.enter()
-    await h.run("edit_memo", { action: "append", textItems: ["Transaction A."] })
-    await h.leave({ force: true })
-
-    await h.enter()
-    await h.run("edit_memo", { action: "append", textItems: ["Transaction B."] })
-
-    const originalManifest = await readFile(getSessionFilePath(h.sessionID), "utf-8")
-    const manifest = JSON.parse(originalManifest) as PersistedSessionState
-    const active = recordOf(manifest.housekeeping)
-    assert.ok(active)
-    const foreignBase = snapshotRefId(
-        recordOf(manifest.housekeepingHistory?.[0])?.baseRef,
-        "transaction A baseRef",
-    )
-    rebaseDeltaCheckpoints(active, foreignBase)
-    const activeId = active.id
-    const historyEntry = (manifest.housekeepingHistory ?? [])
-        .map(recordOf)
-        .find((entry) => entry?.id === activeId)
-    assert.ok(historyEntry)
-    rebaseDeltaCheckpoints(historyEntry, foreignBase)
-    await writePersistedFixture(h.sessionID, manifest)
-    const corruptedManifest = await readFile(getSessionFilePath(h.sessionID), "utf-8")
-
-    const reads = instrumentReadPaths()
-    try {
-        await assert.rejects(h.restart(), CHECKPOINT_REFERENCE_ERROR)
-    } finally {
-        reads.restore()
-    }
-    const directory = housekeepingSnapshotDirectory(h.sessionID)
-    assert.deepEqual(
-        reads.paths.filter((path) => path.startsWith(directory)),
-        [],
-        "cross-transaction metadata must reject before payload hydration",
-    )
-    assert.equal(await readFile(getSessionFilePath(h.sessionID), "utf-8"), corruptedManifest)
-
-    await writeFile(getSessionFilePath(h.sessionID), originalManifest, "utf-8")
-    await h.render()
-    assert.equal(await h.readMemo(), "Transaction A.\nTransaction B.")
-})
-
-test("missing required delta fails without manifest or live changes and recovers after repair", async (t) => {
+test("unavailable active checkpoint prevents initialization and recovers when readable", async (t) => {
     const h = await createHousekeepingHarness(t)
     await h.enter()
     await h.run("edit_memo", { action: "append", textItems: ["Delta memo."] })
+    const activeReference = structuredClone(h.ctx.state.housekeeping!.reference)
 
-    const active = recordOf((await readPersistedFixture(h.sessionID)).housekeeping)
-    assert.ok(active)
-    const draftRef = deltaCheckpoint(active.draftRef, "operation draftRef")
-    const draftPath = checkpointPath(h.sessionID, draftRef)
-    assert.ok(existsSync(draftPath))
-    const payload = await readFile(draftPath)
-    await rm(draftPath)
-
-    await h.restart()
+    const checkpointPath = join(
+        sessionDirectory(h.sessionID),
+        `${activeReference.checkpoint.id}.checkpoint.json.gz`,
+    )
+    const unavailablePath = `${checkpointPath}.unavailable`
+    await rename(checkpointPath, unavailablePath)
     const manifestBefore = await readFile(getSessionFilePath(h.sessionID), "utf-8")
-    const liveBefore = liveCheckpointSummary(h.ctx.state)
-    await assert.rejects(h.readMemo(), /delta|not found|ENOENT|checkpoint|draft|kind|reference/i)
-    assert.equal(await readFile(getSessionFilePath(h.sessionID), "utf-8"), manifestBefore)
-    assert.deepEqual(liveCheckpointSummary(h.ctx.state), liveBefore)
-
-    await writeFile(draftPath, payload)
+    const liveBefore = liveCheckpointSummary(createSessionState())
+    try {
+        await assert.rejects(h.restart(), /checkpoint|not found/i)
+        assert.equal(await readFile(getSessionFilePath(h.sessionID), "utf-8"), manifestBefore)
+        assert.deepEqual(liveCheckpointSummary(h.ctx.state), liveBefore)
+    } finally {
+        await rename(unavailablePath, checkpointPath)
+    }
+    await h.render()
     assert.equal(await h.readMemo(), "Delta memo.")
 })
 
 test("entry and leave persist ordered distinct source message IDs without host part identities", async (t) => {
     const h = await createHousekeepingHarness(t)
     await h.enter()
-    const entryId = h.ctx.state.housekeeping?.entryMessageId
-    assert.ok(entryId)
+    const workspace = h.ctx.state.housekeeping
+    assert.ok(workspace)
+    const episodeId = workspace.reference.episodeId
 
     let manifest = await readPersistedFixture(h.sessionID)
-    let active = recordOf(manifest.housekeeping)
+    const active = recordOf(manifest.housekeeping)
     assert.ok(active)
-    const sourceMessageIds = active.sourceMessageIds
+    assert.equal(active.episodeId, episodeId)
+    assert.equal(active.sourceMessageIds, undefined)
+    let episode = (manifest.housekeepingHistory ?? [])
+        .map(recordOf)
+        .find((entry) => entry?.id === episodeId)
+    assert.ok(episode)
+    const entryId = episode.entryMessageId
+    assert.ok(entryId)
+    const sourceMessageIds = episode.sourceMessageIds
     assert.ok(Array.isArray(sourceMessageIds))
     assert.equal(new Set(sourceMessageIds).size, sourceMessageIds.length)
     assert.equal(sourceMessageIds.at(-1), entryId)
     assert.ok(sourceMessageIds.includes("source-1"))
-    for (const legacy of ["entryPartId", "sourceParts"]) assert.equal(active[legacy], undefined)
+    for (const legacy of ["entryPartId", "sourceParts"])
+        assert.equal(episode[legacy], undefined)
 
     await h.run("edit_memo", { action: "append", textItems: ["Memo."] })
     await h.leave({ force: true })
 
     manifest = await readPersistedFixture(h.sessionID)
-    const completedTransaction = recordOf(manifest.housekeepingHistory?.at(-1))
-    assert.ok(completedTransaction)
+    episode = recordOf((manifest.housekeepingHistory ?? []).at(-1))
+    assert.ok(episode)
     for (const legacy of ["entryPartId", "sourceParts"])
-        assert.equal(completedTransaction[legacy], undefined)
-    assert.equal(recordOf(completedTransaction.completed)?.leavePartId, undefined)
-    const records = completedTransaction.operationRecords
-    assert.ok(Array.isArray(records))
-    for (const record of records) assert.equal(recordOf(record)?.partId, undefined)
+        assert.equal(episode[legacy], undefined)
+    assert.equal(recordOf(episode.completed)?.leavePartId, undefined)
+    const operations = episode.operations
+    assert.ok(Array.isArray(operations))
+    for (const operation of operations) assert.equal(recordOf(operation)?.partId, undefined)
 })
 
-test("legacy part identities restore as source message IDs and are not written again", async (t) => {
+test("entry checkpoint failure does not enable housekeeping mode", async (t) => {
+    const h = await createHousekeepingHarness(t)
+    const memoBefore = await h.readMemo()
+    let rootBefore: string | undefined
+    const failure = new Error("simulated entry checkpoint persistence failure")
+    const repository = createHousekeepingRepository()
+    const persistEntry = t.mock.fn(repository.persistEntry)
+    const persistCheckpoint = t.mock.fn(async () => {
+        rootBefore = await readFile(getSessionFilePath(h.sessionID), "utf-8")
+        throw failure
+    })
+    h.ctx.housekeepingRepository = { ...repository, persistEntry, persistCheckpoint }
+    const identity = {
+        callID: "entry-checkpoint-failure",
+        messageID: "entry-checkpoint-failure-message",
+    }
+
+    await assert.rejects(h.run("enter_housekeeping", {}, identity), (error) => error === failure)
+    assert.equal(persistEntry.mock.callCount(), 1)
+    assert.equal(persistCheckpoint.mock.callCount(), 1)
+    assert.equal(await readFile(getSessionFilePath(h.sessionID), "utf-8"), rootBefore)
+    assert.equal(await h.readMemo(), memoBefore)
+    await h.guard("read")
+
+    h.ctx.housekeepingRepository = repository
+    await h.run("enter_housekeeping", {}, identity)
+    await assert.rejects(h.guard("read"), /housekeeping/i)
+    h.assertSessionReads()
+})
+
+test("operation checkpoint failure preserves staged edits and the edit duplication guard", async (t) => {
     const h = await createHousekeepingHarness(t)
     await h.enter()
-    await h.run("edit_memo", { action: "append", textItems: ["Legacy."] })
-    await h.leave({ force: true })
-
-    const sourceMessageIds = ["source-1", "source-2", "source-3", "source-4"]
-    const manifest = await readPersistedFixture(h.sessionID)
-    const transaction = recordOf(manifest.housekeepingHistory?.[0])
-    assert.ok(transaction)
-    const completed = recordOf(transaction.completed)
-    assert.ok(completed)
-    transaction.sourceParts = [
-        { messageId: "source-1", partId: "legacy-source-1" },
-        { messageId: "source-1", partId: "legacy-source-1-duplicate" },
-        { messageId: "source-2", partId: "legacy-source-2" },
-        { messageId: "source-3", partId: "legacy-source-3" },
-        { messageId: "source-4", partId: "legacy-source-4" },
-    ]
-    delete transaction.sourceMessageIds
-    transaction.entryPartId = "legacy-entry-part"
-    completed.leavePartId = "legacy-leave-part"
-    for (const record of (transaction.operationRecords as unknown[]) ?? []) {
-        const value = recordOf(record)
-        if (value) value.partId = "legacy-operation-part"
+    const rootBefore = await readFile(getSessionFilePath(h.sessionID), "utf-8")
+    const memoBefore = await h.readMemo()
+    const failure = new Error("simulated operation checkpoint persistence failure")
+    const repository = createHousekeepingRepository()
+    const persistCheckpoint = t.mock.fn(async () => {
+        throw failure
+    })
+    h.ctx.housekeepingRepository = { ...repository, persistCheckpoint }
+    const identity = {
+        callID: "operation-checkpoint-failure",
+        messageID: "operation-checkpoint-failure-message",
     }
-    await writePersistedFixture(h.sessionID, manifest)
-    const beforeRestart = await readFile(getSessionFilePath(h.sessionID), "utf-8")
 
+    await assert.rejects(
+        h.run("edit_memo", { action: "append", textItems: ["Alpha."] }, identity),
+        (error) => error === failure,
+    )
+    assert.equal(persistCheckpoint.mock.callCount(), 1)
+    assert.equal(await readFile(getSessionFilePath(h.sessionID), "utf-8"), rootBefore)
+    assert.equal(await h.readMemo(), memoBefore)
+    await assert.rejects(h.guard("read"), /housekeeping/i)
+
+    h.ctx.housekeepingRepository = repository
+    const firstResult = await h.run(
+        "edit_memo",
+        { action: "append", textItems: ["Alpha."] },
+        identity,
+    )
+    assert.equal((await h.readMemo()).match(/Alpha\./g)?.length, 1)
+    const retryResult = await h.run(
+        "edit_memo",
+        { action: "append", textItems: ["Alpha."] },
+        identity,
+    )
+    assert.equal(retryResult, firstResult)
+    assert.equal(await h.readMemo(), "Alpha.")
+    h.assertSessionReads()
+})
+
+test("application persistence failure leaves staged changes available for a later leave", async (t) => {
+    const h = await createHousekeepingHarness(t)
+    const entryIdentity = {
+        callID: "application-failure-entry",
+        messageID: "application-failure-entry-message",
+    }
+    await h.run("enter_housekeeping", {}, entryIdentity)
+    await h.run("edit_memo", { action: "append", textItems: ["Alpha."] })
+    const rootBefore = await readFile(getSessionFilePath(h.sessionID), "utf-8")
+    const memoBefore = await h.readMemo()
+    const failure = new Error("simulated application persistence failure")
+    const repository = createHousekeepingRepository()
+    const persistApplication = t.mock.fn(async () => {
+        throw failure
+    })
+    h.ctx.housekeepingRepository = { ...repository, persistApplication }
+    const leaveIdentity = {
+        callID: "application-failure-leave",
+        messageID: "application-failure-leave-message",
+    }
+
+    await assert.rejects(
+        h.run("leave_housekeeping", { force: true }, leaveIdentity),
+        (error) => error === failure,
+    )
+    assert.equal(persistApplication.mock.callCount(), 1)
+    assert.equal(await readFile(getSessionFilePath(h.sessionID), "utf-8"), rootBefore)
+    assert.equal(await h.readMemo(), memoBefore)
+    const memoInjections = (await h.render())
+        .flatMap((message) => message.parts)
+        .filter((part) => part.type === "text" && part.text.startsWith("[Memo]\n"))
+        .map((part) => part.text)
+    assert.doesNotMatch(memoInjections.join("\n"), /Alpha\./)
+    await assert.rejects(h.guard("read"), /housekeeping/i)
+
+    h.ctx.housekeepingRepository = repository
+    const receipt = await h.run("leave_housekeeping", { force: true }, leaveIdentity)
+    assert.match(receipt, /memo updated/i)
+    await h.guard("read")
+    assert.equal(await h.readMemo(), memoBefore)
     await h.restart()
-    assert.equal(await readFile(getSessionFilePath(h.sessionID), "utf-8"), beforeRestart)
-
-    const restored = h.ctx.state.housekeepingHistory[0] as unknown as Record<string, any>
-    assert.deepEqual(restored.sourceMessageIds, sourceMessageIds)
-    assert.equal(restored.entryPartId, undefined)
-    assert.equal(restored.completed?.leavePartId, undefined)
-    for (const record of restored.operationRecords) assert.equal(record.partId, undefined)
-
-    await saveSessionStateStrict(h.ctx.state, h.ctx.logger)
-    const rewritten = recordOf((await readPersistedFixture(h.sessionID)).housekeepingHistory?.[0])
-    assert.ok(rewritten)
-    assert.deepEqual(rewritten.sourceMessageIds, sourceMessageIds)
-    for (const legacy of ["entryPartId", "sourceParts"]) assert.equal(rewritten[legacy], undefined)
-    assert.equal(recordOf(rewritten.completed)?.leavePartId, undefined)
-    for (const record of (rewritten.operationRecords as unknown[]) ?? [])
-        assert.equal(recordOf(record)?.partId, undefined)
-})
-
-test("corrupt present source identity data rejects restore instead of defaulting", async (t) => {
-    const h = await createHousekeepingHarness(t)
-    await h.enter()
-    await h.leave({ force: true })
-    const base = await readPersistedFixture(h.sessionID)
-    for (const corrupt of [
-        (transaction: Record<string, unknown>) => {
-            transaction.sourceMessageIds = "source-1"
-        },
-        (transaction: Record<string, unknown>) => {
-            transaction.sourceMessageIds = [1]
-        },
-        (transaction: Record<string, unknown>) => {
-            transaction.sourceMessageIds = [{}]
-        },
-    ]) {
-        const fixture = structuredClone(base)
-        const transaction = recordOf(fixture.housekeepingHistory?.[0])
-        assert.ok(transaction)
-        corrupt(transaction)
-        await writePersistedFixture(h.sessionID, fixture)
-        await assert.rejects(h.restart(), /housekeeping|source|metadata|invalid/i)
-    }
-
-    const malformedLegacy = structuredClone(base)
-    const legacy = recordOf(malformedLegacy.housekeepingHistory?.[0])
-    assert.ok(legacy)
-    delete legacy.sourceMessageIds
-    legacy.sourceParts = "source"
-    await writePersistedFixture(h.sessionID, malformedLegacy)
-    await assert.rejects(h.restart(), /housekeeping|source|metadata|invalid/i)
+    assert.equal(await h.readMemo(), memoBefore)
+    h.assertSessionReads()
 })

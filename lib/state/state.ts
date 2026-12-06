@@ -1,13 +1,18 @@
 import type { SessionState, SkillContext, ToolParameterEntry, WithParts } from "./types"
 import type { Logger } from "../logger"
 import { applyPendingCompressionDurations } from "../compress/timing"
+import type { HousekeepingWorkspace } from "../housekeeping/acceptance"
+import type { HousekeepingEpisode } from "../housekeeping/episodes"
 import {
     decodeSubagentExecutions,
     loadSessionState,
     saveSessionState,
-    restoreHousekeepingTransaction,
+    saveSessionStateStrict,
+    restoreHousekeepingEpisodes,
+    restoreHousekeepingWorkspace,
     HousekeepingMetadataError,
 } from "./persistence"
+import { convertV101Housekeeping } from "./v101-housekeeping"
 import { decodeSkillContexts } from "./housekeeping-draft-codec"
 import type { SubagentExecution } from "../subagents/protection"
 import {
@@ -222,16 +227,20 @@ export async function initializeSessionState(
         const detail = error instanceof Error ? error.message : String(error)
         throw new HousekeepingMetadataError(`Invalid persisted subagent executions: ${detail}`)
     }
-    const housekeeping = restoreHousekeepingTransaction(persisted?.housekeeping)
-    const history = persisted?.housekeepingHistory ?? []
-    if (!Array.isArray(history))
-        throw new HousekeepingMetadataError("Invalid housekeeping history metadata.")
-    const housekeepingHistory = history.map((entry) => {
-        const transaction = restoreHousekeepingTransaction(entry)
-        if (!transaction)
-            throw new HousekeepingMetadataError("Invalid housekeeping history entry metadata.")
-        return transaction
-    })
+    const conversion = await convertV101Housekeeping(
+        sessionId,
+        persisted?.housekeepingHistory,
+        persisted?.housekeeping,
+    )
+    let housekeepingHistory: HousekeepingEpisode[]
+    let housekeeping: HousekeepingWorkspace | null
+    if (conversion) {
+        housekeepingHistory = conversion.history
+        housekeeping = conversion.workspace
+    } else {
+        housekeepingHistory = restoreHousekeepingEpisodes(persisted?.housekeepingHistory)
+        housekeeping = await restoreHousekeepingWorkspace(persisted?.housekeeping, sessionId)
+    }
 
     resetSessionState(state)
     state.loadedSkills = loadedSkills
@@ -281,6 +290,8 @@ export async function initializeSessionState(
             Array.from(state.messageIds.byRawId.entries()).map(([rawId, ref]) => [ref, rawId]),
         )
     }
+
+    if (conversion) await saveSessionStateStrict(state, logger)
 
     const applied = applyPendingCompressionDurations(state)
     if (applied > 0) {

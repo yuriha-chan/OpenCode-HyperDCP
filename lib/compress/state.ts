@@ -1,28 +1,33 @@
 import type { CompressionBlock, PruneMessagesState, SessionState } from "../state"
 import { filterToActive } from "../messages/coverage"
-import type { AppliedCompressionResult, CompressionStateInput, SelectionResolution } from "./types"
+import type {
+    AppliedCompressionResult,
+    CompressionCreation,
+    CompressionStateInput,
+    SelectionResolution,
+} from "./types"
 
 export { COMPRESSED_BLOCK_HEADER, wrapCompressedSummary } from "../summary-text"
 
-export function allocateBlockId(state: SessionState): number {
-    const next = state.prune.messages.nextBlockId
+export function allocateBlockId(messages: PruneMessagesState): number {
+    const next = messages.nextBlockId
     if (!Number.isInteger(next) || next < 1) {
-        state.prune.messages.nextBlockId = 2
+        messages.nextBlockId = 2
         return 1
     }
 
-    state.prune.messages.nextBlockId = next + 1
+    messages.nextBlockId = next + 1
     return next
 }
 
-export function allocateRunId(state: SessionState): number {
-    const next = state.prune.messages.nextRunId
+export function allocateRunId(messages: PruneMessagesState): number {
+    const next = messages.nextRunId
     if (!Number.isInteger(next) || next < 1) {
-        state.prune.messages.nextRunId = 2
+        messages.nextRunId = 2
         return 1
     }
 
-    state.prune.messages.nextRunId = next + 1
+    messages.nextRunId = next + 1
     return next
 }
 
@@ -49,18 +54,17 @@ export function attachCompressionDuration(
     return updates
 }
 
-export function applyCompressionState(
-    state: SessionState,
+export function resolveCompressionCreation(
+    messagesState: PruneMessagesState,
+    pruneTokenCounter: number,
     input: CompressionStateInput,
     selection: SelectionResolution,
     anchorMessageId: string,
     blockId: number,
     summary: string,
     consumedBlockIds: number[],
-    preExistingActiveMessages?: Set<string>,
-): AppliedCompressionResult {
-    const messagesState = state.prune.messages
-
+    createdAt: number,
+): CompressionCreation {
     const activeMessageIds = messagesState.activeMessageIds
     if (activeMessageIds.length > 0) {
         const activeSet = new Set(activeMessageIds)
@@ -105,19 +109,6 @@ export function applyCompressionState(
         }
     }
 
-    const initiallyActiveMessages =
-        preExistingActiveMessages ??
-        (() => {
-            const s = new Set<string>()
-            for (const messageId of effectiveMessageIds) {
-                const entry = messagesState.byMessageId.get(messageId)
-                if (entry && entry.activeBlockIds.length > 0) {
-                    s.add(messageId)
-                }
-            }
-            return s
-        })()
-
     const initiallyActiveToolIds = new Set<string>()
     for (const activeBlockId of messagesState.activeBlockIds) {
         const activeBlock = messagesState.blocksById.get(activeBlockId)
@@ -130,7 +121,6 @@ export function applyCompressionState(
         }
     }
 
-    const createdAt = Date.now()
     const block: CompressionBlock = {
         blockId,
         runId: input.runId,
@@ -160,11 +150,49 @@ export function applyCompressionState(
         activeVersionIndex: 1,
     }
 
+    const selectedMessages = selection.messageIds.map((messageId) => ({
+        messageId,
+        tokenCount: Math.max(
+            messagesState.byMessageId.get(messageId)?.tokenCount ??
+                (selection.messageTokenById.get(messageId) || 0),
+            selection.messageTokenById.get(messageId) || 0,
+        ),
+    }))
+    block.directMessageIds = [...selection.messageIds]
+    block.directToolIds = [...effectiveToolIds].filter((id) => !initiallyActiveToolIds.has(id))
+    block.compressedTokens = selectedMessages.reduce((total, message) => total + message.tokenCount, 0)
+
+    return {
+        block,
+        selectedMessages,
+        inheritedMessageIds: block.effectiveMessageIds.filter(
+            (id) => !selection.messageTokenById.has(id) && messagesState.byMessageId.has(id),
+        ),
+        pruneTokens: pruneTokenCounter + block.compressedTokens,
+    }
+}
+
+export function applyCompressionCreation(
+    state: SessionState,
+    creation: CompressionCreation,
+): AppliedCompressionResult {
+    const result = applyCompressionCreationMessages(state.prune.messages, creation)
+    state.stats.totalPruneTokens += creation.pruneTokens
+    state.stats.pruneTokenCounter = 0
+    return result
+}
+
+export function applyCompressionCreationMessages(
+    messagesState: PruneMessagesState,
+    creation: CompressionCreation,
+): AppliedCompressionResult {
+    const block = structuredClone(creation.block)
+    const { blockId, anchorMessageId, createdAt } = block
     messagesState.blocksById.set(blockId, block)
     messagesState.activeBlockIds.add(blockId)
     messagesState.activeByAnchorMessageId.set(anchorMessageId, blockId)
 
-    for (const consumedBlockId of consumed) {
+    for (const consumedBlockId of block.consumedBlockIds) {
         const consumedBlock = messagesState.blocksById.get(consumedBlockId)
         if (!consumedBlock) continue
         consumedBlock.active = false
@@ -181,8 +209,7 @@ export function applyCompressionState(
         }
     }
 
-    for (const messageId of selection.messageIds) {
-        const tokenCount = selection.messageTokenById.get(messageId) || 0
+    for (const { messageId, tokenCount } of creation.selectedMessages) {
         const existing = messagesState.byMessageId.get(messageId)
 
         if (!existing) {
@@ -203,11 +230,7 @@ export function applyCompressionState(
         }
     }
 
-    for (const messageId of block.effectiveMessageIds) {
-        if (selection.messageTokenById.has(messageId)) {
-            continue
-        }
-
+    for (const messageId of creation.inheritedMessageIds) {
         const existing = messagesState.byMessageId.get(messageId)
         if (!existing) {
             continue
@@ -220,40 +243,36 @@ export function applyCompressionState(
         }
     }
 
-    let compressedTokens = 0
-    const newlyCompressedMessageIds: string[] = []
-    for (const messageId of selection.messageIds) {
-        const entry = messagesState.byMessageId.get(messageId)
-        if (!entry) {
-            continue
-        }
-
-        if (entry.activeBlockIds.length > 0) {
-            compressedTokens += entry.tokenCount
-            newlyCompressedMessageIds.push(messageId)
-        }
-    }
-
-    const newlyCompressedToolIds: string[] = []
-    for (const toolId of effectiveToolIds) {
-        if (!initiallyActiveToolIds.has(toolId)) {
-            newlyCompressedToolIds.push(toolId)
-        }
-    }
-
-    block.directMessageIds = [...newlyCompressedMessageIds]
-    block.directToolIds = [...newlyCompressedToolIds]
-
-    block.compressedTokens = compressedTokens
-
-    state.stats.pruneTokenCounter += compressedTokens
-    state.stats.totalPruneTokens += state.stats.pruneTokenCounter
-    state.stats.pruneTokenCounter = 0
-
     return {
-        compressedTokens,
-        messageIds: selection.messageIds,
-        newlyCompressedMessageIds,
-        newlyCompressedToolIds,
+        compressedTokens: block.compressedTokens,
+        messageIds: [...block.directMessageIds],
+        newlyCompressedMessageIds: [...block.directMessageIds],
+        newlyCompressedToolIds: [...block.directToolIds],
     }
+}
+
+export function applyCompressionState(
+    state: SessionState,
+    input: CompressionStateInput,
+    selection: SelectionResolution,
+    anchorMessageId: string,
+    blockId: number,
+    summary: string,
+    consumedBlockIds: number[],
+    _preExistingActiveMessages?: Set<string>,
+): AppliedCompressionResult {
+    return applyCompressionCreation(
+        state,
+        resolveCompressionCreation(
+            state.prune.messages,
+            state.stats.pruneTokenCounter,
+            input,
+            selection,
+            anchorMessageId,
+            blockId,
+            summary,
+            consumedBlockIds,
+            Date.now(),
+        ),
+    )
 }

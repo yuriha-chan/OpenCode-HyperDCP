@@ -13,20 +13,26 @@ import type {
     PrunedMessageEntry,
     SessionState,
     SessionStats,
-    HousekeepingDraftRef,
-    HousekeepingSnapshotRef,
-    HousekeepingTransaction,
     SkillContext,
 } from "./types"
 import type { SubagentExecution } from "../subagents/protection"
 import type { Logger } from "../logger"
 import { STORAGE_DIR, getSessionFilePath } from "../paths"
 import { serializePruneMessagesState } from "./utils"
-import {
-    HOUSEKEEPING_DRAFT_VIEW,
-    type HousekeepingDraftViewMarker,
-} from "../housekeeping/coordinator"
 import { withSessionCoordinator } from "../housekeeping/coordinator"
+import type { HousekeepingWorkspace } from "../housekeeping/acceptance"
+import type {
+    HousekeepingApplicationRef,
+    HousekeepingCheckpointRef,
+    HousekeepingEntryRef,
+    HousekeepingEpisodeRef,
+    HousekeepingRepository,
+} from "../housekeeping/repository"
+import { createHousekeepingRepository } from "../housekeeping/repository"
+import type {
+    HousekeepingEpisode,
+    HousekeepingOperationCheckpoint,
+} from "../housekeeping/episodes"
 import type { Memo } from "../memo"
 import { decodePersistedMemo, isRecord } from "./housekeeping-draft-codec"
 import { isHousekeepingRefId } from "./housekeeping-draft-store"
@@ -83,168 +89,148 @@ type LoadedSessionState = Omit<PersistedSessionState, "memo"> & { memo?: Memo | 
 const writeQueues = new Map<string, Promise<void>>()
 const persistedRevisions = new Map<string, number>()
 
-function serializeTransaction(transaction: HousekeepingTransaction): Record<string, unknown> {
-    return {
-        id: transaction.id,
-        sessionId: transaction.sessionId,
-        entryMessageId: transaction.entryMessageId,
-        entryCallId: transaction.entryCallId,
-        entryCreatedAt: transaction.entryCreatedAt,
-        sourceMessageIds: transaction.sourceMessageIds,
-        baseRevision: transaction.baseRevision,
-        baseRef: transaction.baseRef,
-        draftRef: transaction.draftRef,
-        operations: transaction.operations,
-        operationResults: transaction.operationResults,
-        operationRecords: transaction.operationRecords.map((record) => ({
-            callId: record.callId,
-            messageId: record.messageId,
-            tool: record.tool,
-            input: record.input,
-            result: record.result,
-        })),
-        entryGuidance: transaction.entryGuidance,
-        notifications: transaction.notifications,
-        batchTopic: transaction.batchTopic,
-        operationOrder: transaction.operationOrder,
-        operationDraftRefs: transaction.operationDraftRefs,
-        reverted: transaction.reverted,
-        completed: transaction.completed
-            ? {
-                  leaveMessageId: transaction.completed.leaveMessageId,
-                  leaveCallId: transaction.completed.leaveCallId,
-                  receipt: transaction.completed.receipt,
-                  commitRevision: transaction.completed.commitRevision,
-                  committedDraftRef: transaction.completed.committedDraftRef,
-              }
-            : undefined,
-    }
-}
-
 export class HousekeepingMetadataError extends Error {}
 
-function invalidTransaction(detail: string): never {
-    throw new HousekeepingMetadataError(`Invalid housekeeping transaction metadata: ${detail}`)
+function invalidMetadata(detail: string): never {
+    throw new HousekeepingMetadataError(`Invalid housekeeping metadata: ${detail}`)
 }
 
-function restoreDraftRef(value: unknown, label: string): HousekeepingDraftRef {
-    if (!isRecord(value) || typeof value.kind !== "string")
-        invalidTransaction(`${label} is missing its reference kind.`)
-    if (value.kind === "snapshot") {
-        if (!isHousekeepingRefId(value.snapshotId))
-            invalidTransaction(`${label} is not a valid snapshot reference.`)
-        if ("baseSnapshotId" in value)
-            invalidTransaction(`${label} snapshot must not carry a base identifier.`)
-        return { kind: "snapshot", snapshotId: value.snapshotId }
+function serializeEntryRef(reference: HousekeepingEntryRef): Record<string, unknown> {
+    return { kind: reference.kind, id: reference.id }
+}
+
+function serializeCheckpointRef(reference: HousekeepingCheckpointRef): Record<string, unknown> {
+    return { kind: reference.kind, id: reference.id }
+}
+
+function serializeApplicationRef(reference: HousekeepingApplicationRef): Record<string, unknown> {
+    return { kind: reference.kind, id: reference.id }
+}
+
+function serializeEpisodeReference(reference: HousekeepingEpisodeRef): Record<string, unknown> {
+    return {
+        episodeId: reference.episodeId,
+        entry: serializeEntryRef(reference.entry),
+        checkpoint: serializeCheckpointRef(reference.checkpoint),
     }
-    if (value.kind === "delta") {
-        if (!isHousekeepingRefId(value.snapshotId) || !isHousekeepingRefId(value.baseSnapshotId))
-            invalidTransaction(`${label} is not a valid delta reference.`)
-        return {
-            kind: "delta",
-            snapshotId: value.snapshotId,
-            baseSnapshotId: value.baseSnapshotId,
-        }
+}
+
+export function serializeHousekeepingWorkspace(
+    workspace: HousekeepingWorkspace,
+): Record<string, unknown> {
+    return serializeEpisodeReference(workspace.reference)
+}
+
+export function serializeHousekeepingEpisode(episode: HousekeepingEpisode): Record<string, unknown> {
+    return {
+        id: episode.id,
+        sessionId: episode.sessionId,
+        entryMessageId: episode.entryMessageId,
+        entryCallId: episode.entryCallId,
+        entryCreatedAt: episode.entryCreatedAt,
+        sourceMessageIds: [...episode.sourceMessageIds],
+        baseRevision: episode.baseRevision,
+        ...(episode.entryGuidance !== undefined ? { entryGuidance: episode.entryGuidance } : {}),
+        reference: serializeEpisodeReference(episode.reference),
+        entryCheckpoint: serializeCheckpointRef(episode.entryCheckpoint),
+        operations: episode.operations.map((operation) => ({
+            messageId: operation.messageId,
+            callId: operation.callId,
+            tool: operation.tool,
+            checkpoint: serializeCheckpointRef(operation.checkpoint),
+        })),
+        ...(episode.reverted ? { reverted: true } : {}),
+        ...(episode.completed
+            ? {
+                  completed: {
+                      leaveMessageId: episode.completed.leaveMessageId,
+                      leaveCallId: episode.completed.leaveCallId,
+                      receipt: episode.completed.receipt,
+                      commitRevision: episode.completed.commitRevision,
+                      application: serializeApplicationRef(episode.completed.application),
+                  },
+              }
+            : {}),
     }
-    invalidTransaction(`${label} has an invalid reference kind.`)
 }
 
-function restoreSnapshotRef(value: unknown, label: string): HousekeepingSnapshotRef {
-    const ref = restoreDraftRef(value, label)
-    if (ref.kind !== "snapshot") invalidTransaction(`${label} must be a snapshot reference.`)
-    return ref
+function restoreEntryRef(value: unknown, label: string): HousekeepingEntryRef {
+    if (!isRecord(value) || value.kind !== "entry" || !isHousekeepingRefId(value.id))
+        invalidMetadata(`${label} is not a valid entry reference.`)
+    return { kind: "entry", id: value.id }
 }
 
-function restoreCheckpointRef(
+function restoreCheckpointRef(value: unknown, label: string): HousekeepingCheckpointRef {
+    if (!isRecord(value) || value.kind !== "checkpoint" || !isHousekeepingRefId(value.id))
+        invalidMetadata(`${label} is not a valid checkpoint reference.`)
+    return { kind: "checkpoint", id: value.id }
+}
+
+function restoreApplicationRef(value: unknown, label: string): HousekeepingApplicationRef {
+    if (!isRecord(value) || value.kind !== "application" || !isHousekeepingRefId(value.id))
+        invalidMetadata(`${label} is not a valid application reference.`)
+    return { kind: "application", id: value.id }
+}
+
+function restoreEpisodeReference(value: unknown, label: string): HousekeepingEpisodeRef {
+    if (!isRecord(value)) invalidMetadata(`${label} is not an object.`)
+    if (typeof value.episodeId !== "string" || value.episodeId.length === 0)
+        invalidMetadata(`${label} episodeId is missing.`)
+    return {
+        episodeId: value.episodeId,
+        entry: restoreEntryRef(value.entry, `${label}.entry`),
+        checkpoint: restoreCheckpointRef(value.checkpoint, `${label}.checkpoint`),
+    }
+}
+
+function restoreOperationCheckpoint(
     value: unknown,
-    baseRef: HousekeepingSnapshotRef,
     label: string,
-): HousekeepingDraftRef {
-    const ref = restoreDraftRef(value, label)
-    if (ref.kind === "snapshot") {
-        if (ref.snapshotId !== baseRef.snapshotId)
-            invalidTransaction(`${label} does not reference the transaction base snapshot.`)
-        return ref
+): HousekeepingOperationCheckpoint {
+    if (
+        !isRecord(value) ||
+        typeof value.messageId !== "string" ||
+        typeof value.callId !== "string" ||
+        typeof value.tool !== "string"
+    )
+        invalidMetadata(`${label} operation checkpoint is malformed.`)
+    return {
+        messageId: value.messageId,
+        callId: value.callId,
+        tool: value.tool,
+        checkpoint: restoreCheckpointRef(value.checkpoint, `${label}.checkpoint`),
     }
-    if (ref.baseSnapshotId !== baseRef.snapshotId)
-        invalidTransaction(`${label} does not reference the transaction base snapshot.`)
-    return ref
 }
 
-export function restoreHousekeepingTransaction(value: unknown): HousekeepingTransaction | null {
-    if (value === undefined || value === null) return null
-    if (!isRecord(value)) invalidTransaction("transaction is not an object.")
-    const baseRef = restoreSnapshotRef(value.baseRef, "baseRef")
-    const draftRef = restoreCheckpointRef(value.draftRef, baseRef, "draftRef")
+function restoreHousekeepingEpisode(value: unknown, label: string): HousekeepingEpisode {
+    if (!isRecord(value)) invalidMetadata(`${label} is not an object.`)
     if (
         typeof value.id !== "string" ||
         typeof value.sessionId !== "string" ||
         typeof value.entryMessageId !== "string" ||
         typeof value.entryCallId !== "string"
     )
-        invalidTransaction("identity fields are incomplete.")
+        invalidMetadata(`${label} identity fields are incomplete.`)
     if (typeof value.entryCreatedAt !== "number")
-        invalidTransaction("entryCreatedAt is not a number.")
-    let sourceMessageIds: string[]
-    if (value.sourceMessageIds !== undefined) {
-        if (
-            !Array.isArray(value.sourceMessageIds) ||
-            !value.sourceMessageIds.every((messageId) => typeof messageId === "string")
-        )
-            invalidTransaction("sourceMessageIds is malformed.")
-        sourceMessageIds = [...value.sourceMessageIds]
-    } else {
-        if (
-            !Array.isArray(value.sourceParts) ||
-            !value.sourceParts.every(
-                (part) => isRecord(part) && typeof part.messageId === "string",
-            )
-        )
-            invalidTransaction("sourceParts is malformed.")
-        sourceMessageIds = [
-            ...new Set(value.sourceParts.map((part) => part.messageId as string)),
-        ]
-    }
+        invalidMetadata(`${label}.entryCreatedAt is not a number.`)
     if (
-        !Array.isArray(value.operationOrder) ||
-        !value.operationOrder.every((id) => typeof id === "string")
+        !Array.isArray(value.sourceMessageIds) ||
+        !value.sourceMessageIds.every((messageId) => typeof messageId === "string")
     )
-        invalidTransaction("operationOrder is malformed.")
+        invalidMetadata(`${label}.sourceMessageIds is malformed.`)
+    if (typeof value.baseRevision !== "number")
+        invalidMetadata(`${label}.baseRevision is not a number.`)
+    if (value.entryGuidance !== undefined && typeof value.entryGuidance !== "string")
+        invalidMetadata(`${label}.entryGuidance is not a string.`)
     if (
-        !isRecord(value.operations) ||
-        !Object.values(value.operations).every((result) => typeof result === "string")
+        !Array.isArray(value.operations) ||
+        !value.operations.every((operation) => isRecord(operation))
     )
-        invalidTransaction("operations is malformed.")
-    if (
-        !isRecord(value.operationResults) ||
-        !Object.values(value.operationResults).every(
-            (result) => isRecord(result) && typeof result.result === "string",
-        )
+        invalidMetadata(`${label}.operations is malformed.`)
+    const operations = value.operations.map((operation, index) =>
+        restoreOperationCheckpoint(operation, `${label}.operations[${index}]`),
     )
-        invalidTransaction("operationResults is malformed.")
-    if (!isRecord(value.operationDraftRefs))
-        invalidTransaction("operationDraftRefs is missing or not an object.")
-    const operationDraftRefs: Record<string, HousekeepingDraftRef> = {}
-    for (const [id, ref] of Object.entries(value.operationDraftRefs))
-        operationDraftRefs[id] = restoreCheckpointRef(
-            ref,
-            baseRef,
-            `operationDraftRefs[${JSON.stringify(id)}]`,
-        )
-    if (
-        !Array.isArray(value.operationRecords) ||
-        !value.operationRecords.every(
-            (record) =>
-                isRecord(record) &&
-                typeof record.callId === "string" &&
-                typeof record.messageId === "string" &&
-                typeof record.tool === "string" &&
-                typeof record.result === "string",
-        )
-    )
-        invalidTransaction("operationRecords is malformed.")
-    if (typeof value.baseRevision !== "number") invalidTransaction("baseRevision is not a number.")
-    let completed: HousekeepingTransaction["completed"]
+    let completed: HousekeepingEpisode["completed"]
     if (value.completed !== undefined && value.completed !== null) {
         if (
             !isRecord(value.completed) ||
@@ -253,16 +239,15 @@ export function restoreHousekeepingTransaction(value: unknown): HousekeepingTran
             typeof value.completed.receipt !== "string" ||
             typeof value.completed.commitRevision !== "number"
         )
-            invalidTransaction("completed marker is malformed.")
+            invalidMetadata(`${label}.completed is malformed.`)
         completed = {
             leaveMessageId: value.completed.leaveMessageId,
             leaveCallId: value.completed.leaveCallId,
             receipt: value.completed.receipt,
             commitRevision: value.completed.commitRevision,
-            committedDraftRef: restoreCheckpointRef(
-                value.completed.committedDraftRef,
-                baseRef,
-                "completed.committedDraftRef",
+            application: restoreApplicationRef(
+                value.completed.application,
+                `${label}.completed.application`,
             ),
         }
     }
@@ -272,28 +257,41 @@ export function restoreHousekeepingTransaction(value: unknown): HousekeepingTran
         entryMessageId: value.entryMessageId,
         entryCallId: value.entryCallId,
         entryCreatedAt: value.entryCreatedAt,
-        sourceMessageIds,
+        sourceMessageIds: [...value.sourceMessageIds],
         baseRevision: value.baseRevision,
-        baseRef,
-        draftRef,
-        operations: value.operations as Record<string, string>,
-        operationResults: value.operationResults as HousekeepingTransaction["operationResults"],
-        operationRecords: (value.operationRecords as Record<string, unknown>[]).map((record) => ({
-            callId: record.callId as string,
-            messageId: record.messageId as string,
-            tool: record.tool as string,
-            input: record.input,
-            result: record.result as string,
-        })),
-        entryGuidance: typeof value.entryGuidance === "string" ? value.entryGuidance : undefined,
-        notifications: Array.isArray(value.notifications)
-            ? (value.notifications as HousekeepingTransaction["notifications"])
-            : undefined,
-        batchTopic: typeof value.batchTopic === "string" ? value.batchTopic : undefined,
-        operationOrder: value.operationOrder,
-        operationDraftRefs,
-        reverted: value.reverted === true,
-        completed,
+        ...(value.entryGuidance !== undefined ? { entryGuidance: value.entryGuidance } : {}),
+        reference: restoreEpisodeReference(value.reference, `${label}.reference`),
+        entryCheckpoint: restoreCheckpointRef(value.entryCheckpoint, `${label}.entryCheckpoint`),
+        operations,
+        ...(value.reverted === true ? { reverted: true } : {}),
+        ...(completed ? { completed } : {}),
+    }
+}
+
+export function restoreHousekeepingEpisodes(value: unknown): HousekeepingEpisode[] {
+    if (value === undefined) return []
+    if (!Array.isArray(value))
+        invalidMetadata("housekeepingHistory is not an array.")
+    return value.map((entry, index) =>
+        restoreHousekeepingEpisode(entry, `housekeepingHistory[${index}]`),
+    )
+}
+
+export async function restoreHousekeepingWorkspace(
+    value: unknown,
+    sessionId: string,
+    repository: HousekeepingRepository = createHousekeepingRepository(),
+): Promise<HousekeepingWorkspace | null> {
+    if (value === undefined || value === null) return null
+    const reference = restoreEpisodeReference(value, "housekeeping")
+    try {
+        const staging = await repository.readCheckpoint(sessionId, reference)
+        return { reference, staging }
+    } catch (error) {
+        throw new HousekeepingMetadataError(
+            `Unable to restore housekeeping checkpoint ${reference.checkpoint.id}.`,
+            { cause: error },
+        )
     }
 }
 
@@ -412,15 +410,6 @@ export async function saveSessionState(
 ): Promise<void> {
     return withSessionCoordinator(sessionState, async () => {
         try {
-            if (
-                (
-                    sessionState as SessionState & {
-                        [HOUSEKEEPING_DRAFT_VIEW]?: HousekeepingDraftViewMarker
-                    }
-                )[HOUSEKEEPING_DRAFT_VIEW]
-            ) {
-                return
-            }
             if (!sessionState.sessionId) {
                 return
             }
@@ -454,9 +443,11 @@ export async function saveSessionState(
                 stats: sessionState.stats,
                 lastUpdated: new Date().toISOString(),
                 housekeeping: sessionState.housekeeping
-                    ? serializeTransaction(sessionState.housekeeping)
+                    ? serializeHousekeepingWorkspace(sessionState.housekeeping)
                     : null,
-                housekeepingHistory: sessionState.housekeepingHistory.map(serializeTransaction),
+                housekeepingHistory: sessionState.housekeepingHistory.map(
+                    serializeHousekeepingEpisode,
+                ),
             }
 
             await writePersistedSessionState(sessionState.sessionId, state, logger)
@@ -474,15 +465,6 @@ export async function saveSessionStateStrict(
     logger: Logger,
     sessionName?: string,
 ): Promise<void> {
-    if (
-        (
-            sessionState as SessionState & {
-                [HOUSEKEEPING_DRAFT_VIEW]?: HousekeepingDraftViewMarker
-            }
-        )[HOUSEKEEPING_DRAFT_VIEW]
-    ) {
-        throw new Error("A housekeeping draft must be committed through the session coordinator.")
-    }
     return withSessionCoordinator(sessionState, async () => {
         if (!sessionState.sessionId) return
         sessionState.revision =
@@ -514,9 +496,11 @@ export async function saveSessionStateStrict(
             stats: structuredClone(sessionState.stats),
             lastUpdated: new Date().toISOString(),
             housekeeping: sessionState.housekeeping
-                ? serializeTransaction(sessionState.housekeeping)
+                ? serializeHousekeepingWorkspace(sessionState.housekeeping)
                 : null,
-            housekeepingHistory: sessionState.housekeepingHistory.map(serializeTransaction),
+            housekeepingHistory: sessionState.housekeepingHistory.map(
+                serializeHousekeepingEpisode,
+            ),
         }
         await writePersistedSessionState(sessionState.sessionId, state, logger, true)
     })

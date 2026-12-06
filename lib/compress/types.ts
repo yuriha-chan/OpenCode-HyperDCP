@@ -3,6 +3,7 @@ import type { Logger } from "../logger"
 import type { PromptStore } from "../prompts/store"
 import type { CompressionBlock, CompressionMode, SessionState, WithParts } from "../state"
 import type { SharedOperationContext } from "../housekeeping/types"
+import type { HousekeepingRepository } from "../housekeeping/repository"
 
 export interface ToolContext {
     client: any
@@ -10,6 +11,7 @@ export interface ToolContext {
     logger: Logger
     config: PluginConfig
     prompts: PromptStore
+    housekeepingRepository?: HousekeepingRepository
 }
 
 export interface CompressionOperationContext extends SharedOperationContext {
@@ -86,6 +88,13 @@ export interface AppliedCompressionResult {
     messageIds: string[]
     newlyCompressedMessageIds: string[]
     newlyCompressedToolIds: string[]
+}
+
+export interface CompressionCreation {
+    block: CompressionBlock
+    selectedMessages: Array<{ messageId: string; tokenCount: number }>
+    inheritedMessageIds: string[]
+    pruneTokens: number
 }
 
 export interface CompressionStateInput {

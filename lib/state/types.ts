@@ -1,5 +1,7 @@
 import type { CompressionTimingState } from "../compress/timing"
 import { Message, Part } from "@opencode-ai/sdk/v2"
+import type { HousekeepingWorkspace } from "../housekeeping/acceptance"
+import type { HousekeepingEpisode } from "../housekeeping/episodes"
 import type { Memo } from "../memo"
 import type { SubagentExecution } from "../subagents/protection"
 
@@ -140,8 +142,8 @@ export interface SessionState {
     autotoggle: boolean
     revision: number
     contentRevision: number
-    housekeeping: HousekeepingTransaction | null
-    housekeepingHistory: HousekeepingTransaction[]
+    housekeeping: HousekeepingWorkspace | null
+    housekeepingHistory: HousekeepingEpisode[]
 }
 
 export interface HousekeepingDraft {
@@ -164,48 +166,3 @@ export interface HousekeepingDeltaRef {
 }
 
 export type HousekeepingDraftRef = HousekeepingSnapshotRef | HousekeepingDeltaRef
-
-export interface HousekeepingOperation {
-    callId: string
-    messageId: string
-    tool: string
-    input: unknown
-    result: string
-}
-
-export interface HousekeepingOperationResult {
-    result: string
-}
-
-export interface HousekeepingTransaction {
-    id: string
-    sessionId: string
-    entryMessageId: string
-    entryCallId: string
-    entryCreatedAt: number
-    sourceMessageIds: string[]
-    baseRevision: number
-    baseRef: HousekeepingSnapshotRef
-    draftRef: HousekeepingDraftRef
-    operations: Record<string, string>
-    operationResults: Record<string, HousekeepingOperationResult>
-    operationRecords: HousekeepingOperation[]
-    entryGuidance?: string
-    notifications?: Array<{
-        blockId: number
-        runId: number
-        summary: string
-        summaryTokens: number
-    }>
-    batchTopic?: string
-    operationOrder: string[]
-    operationDraftRefs: Record<string, HousekeepingDraftRef>
-    reverted?: boolean
-    completed?: {
-        leaveMessageId: string
-        leaveCallId: string
-        receipt: string
-        commitRevision: number
-        committedDraftRef: HousekeepingDraftRef
-    }
-}

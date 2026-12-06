@@ -1,7 +1,9 @@
 import { runHousekeepingCommandMutation } from "../housekeeping/state"
+import type { HousekeepingEdit } from "../housekeeping/staging"
 import { handleAutotoggleCommand } from "./autotoggle"
 import { handleContextCommand } from "./context"
 import type { CommandDispatchContext } from "./output"
+import type { CommandStaging } from "./staging"
 import { handleDebugCommand } from "./debug"
 import { handleDecompressCommand } from "./decompress"
 import { handleEditCommand } from "./edit"
@@ -47,20 +49,29 @@ export async function dispatchDcpCommand(
         sessionId,
         messages,
     }
-    const runContextMutation = <T>(
+    const runContextMutation = async (
         label: string,
-        operation: (context: typeof commandCtx) => Promise<T>,
-    ): Promise<T> =>
-        state.housekeeping
-            ? runHousekeepingCommandMutation(
-                  state,
-                  logger,
-                  label,
-                  rawArguments,
-                  messages.at(-1)?.info.id ?? "",
-                  (draft) => operation({ ...commandCtx, state: draft }),
-              )
-            : operation(commandCtx)
+        operation: (
+            context: typeof commandCtx & { housekeeping?: CommandStaging },
+        ) => Promise<void>,
+    ): Promise<void> => {
+        if (state.housekeeping) {
+            await runHousekeepingCommandMutation(
+                state,
+                logger,
+                label,
+                rawArguments,
+                messages.at(-1)?.info.id ?? "",
+                async (entry, staging) => {
+                    const edits: HousekeepingEdit[] = []
+                    await operation({ ...commandCtx, housekeeping: { entry, staging, edits } })
+                    return { result: "", edits }
+                },
+            )
+            return
+        }
+        await operation(commandCtx)
+    }
 
     if (subcommand === "context") {
         await handleContextCommand(commandCtx)

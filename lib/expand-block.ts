@@ -3,8 +3,10 @@ import type { ToolContext } from "./compress/types"
 import type { SessionState } from "./state"
 import { formatMessageRef, parseBoundaryId } from "./message-ids"
 import { loadAndReconcileSession, runSharedHousekeepingMutation } from "./housekeeping/state"
+import { activeHousekeepingEpisode } from "./housekeeping/state"
 import type { SharedOperationContext, ToolExecutionContext } from "./housekeeping/types"
-import { summaryDocument } from "./summary-text"
+import { readSummaryDocument, materializeSummaryDocument } from "./housekeeping/staging-block"
+import { readStagedBlock, readStagedBlocks } from "./housekeeping/reads"
 
 function activeSummaryText(block: {
     summary: string
@@ -12,12 +14,7 @@ function activeSummaryText(block: {
     activeVersionIndex: number
     pendingEditBuffer?: string
 }): string {
-    if (block.pendingEditBuffer !== undefined) return summaryDocument(block.pendingEditBuffer)
-    const idx = block.activeVersionIndex
-    if (idx === 0) return ""
-    if (idx >= 2 && idx - 2 < block.summaryVersions.length)
-        return summaryDocument(block.summaryVersions[idx - 2])
-    return summaryDocument(block.summary).trim()
+    return readSummaryDocument(block, block.pendingEditBuffer)
 }
 
 export function materializePendingSummary(block: {
@@ -27,12 +24,7 @@ export function materializePendingSummary(block: {
     pendingExpandedMessageIds?: string[]
     effectiveMessageIds: string[]
 }): void {
-    if (block.pendingEditBuffer !== undefined) {
-        const summary = summaryDocument(block.pendingEditBuffer).trim()
-        if (!summary) throw new Error("Summary buffer is empty after trimming.")
-        block.summaryVersions.push(summary)
-        block.activeVersionIndex = block.summaryVersions.length + 1
-    }
+    materializeSummaryDocument(block, block.pendingEditBuffer)
     for (const messageId of block.pendingExpandedMessageIds ?? []) {
         if (!block.effectiveMessageIds.includes(messageId))
             block.effectiveMessageIds.push(messageId)
@@ -66,9 +58,11 @@ export async function expandBlock(
         toolContext,
         "expand_block",
         input,
-        async (operationCtx) => {
-            const block = operationCtx.state.prune.messages.blocksById.get(input.blockId)
-            if (!block) throw new Error(`Block ${input.blockId} not found.`)
+        async (operationCtx, entry, staging) => {
+            const blocks = await readStagedBlocks(entry, staging)
+            const target = blocks.get(input.blockId)
+            if (!target) throw new Error(`Block ${input.blockId} not found.`)
+            const block = target.block
 
             const parsed = parseBoundaryId(input.endId)
             if (!parsed || parsed.kind !== "message") {
@@ -80,7 +74,7 @@ export async function expandBlock(
             const rawId = operationCtx.state.messageIds.byRef.get(parsed.ref)
             if (!rawId) throw new Error(`Message ${parsed.ref} not found in current context.`)
             const eligibleSourceIds = new Set(
-                operationCtx.state.housekeeping?.sourceMessageIds ?? [],
+                activeHousekeepingEpisode(operationCtx.state).sourceMessageIds,
             )
             if (!eligibleSourceIds.has(rawId)) {
                 throw new Error(
@@ -114,10 +108,10 @@ export async function expandBlock(
             )
 
             // Check overlap with other active blocks
-            for (const [id, other] of operationCtx.state.prune.messages.blocksById) {
-                if (id === input.blockId || !other.active) continue
+            for (const [id, other] of blocks) {
+                if (id === input.blockId || !other.block.active) continue
                 for (const msgId of newlyCoveredRawIds) {
-                    if (other.effectiveMessageIds.includes(msgId)) {
+                    if (other.block.effectiveMessageIds.includes(msgId)) {
                         throw new Error(
                             `Expanded range ${block.startId} → ${input.endId} overlaps with active block ${id}. ` +
                                 `Expand block ${id} instead, or decompress it first.`,
@@ -126,18 +120,17 @@ export async function expandBlock(
                 }
             }
 
-            block.endId = parsed.ref
-            if (!block.pendingExpandedMessageIds) block.pendingExpandedMessageIds = []
-            for (const messageId of newlyCoveredRawIds) {
-                if (!block.effectiveMessageIds.includes(messageId)) {
-                    block.effectiveMessageIds.push(messageId)
-                }
-                if (!block.pendingExpandedMessageIds.includes(messageId)) {
-                    block.pendingExpandedMessageIds.push(messageId)
-                }
+            return {
+                result: `Expanded block ${input.blockId} range to ${parsed.ref}. Use edit_summary or append_summary to update its summary. Complete all intended compression and edits across every affected block before calling leave_housekeeping once for the whole maintenance pass.`,
+                edits: [
+                    {
+                        kind: "expand-coverage",
+                        blockId: input.blockId,
+                        endId: parsed.ref,
+                        messageIds: newlyCoveredRawIds,
+                    },
+                ],
             }
-
-            return `Expanded block ${input.blockId} range to ${parsed.ref}. Use edit_summary or append_summary to update its summary. Complete all intended compression and edits across every affected block before calling leave_housekeeping once for the whole maintenance pass.`
         },
     )
 }
@@ -192,11 +185,11 @@ export async function editSummary(
         toolContext,
         "edit_summary",
         input,
-        async (operationCtx) => {
-            const block = operationCtx.state.prune.messages.blocksById.get(input.blockId)
-            if (!block) throw new Error(`Block ${input.blockId} not found.`)
+        async (_operationCtx, entry, staging) => {
+            const working = await readStagedBlock(entry, staging, input.blockId)
+            if (!working) throw new Error(`Block ${input.blockId} not found.`)
 
-            const current = activeSummaryText(block)
+            const current = working.document
             if (input.oldString === input.newString) {
                 throw new Error("oldString and newString must differ")
             }
@@ -216,9 +209,10 @@ export async function editSummary(
                     current.slice(idx + input.oldString.length)
             }
 
-            block.pendingEditBuffer = replaced
-
-            return `Edited summary for block ${input.blockId}. Buffer updated and staged. Complete all remaining compression and summary edits across affected blocks before calling leave_housekeeping once for the whole maintenance pass.`
+            return {
+                result: `Edited summary for block ${input.blockId}. Buffer updated and staged. Complete all remaining compression and summary edits across affected blocks before calling leave_housekeeping once for the whole maintenance pass.`,
+                edits: [{ kind: "replace-summary", blockId: input.blockId, document: replaced }],
+            }
         },
     )
 }
@@ -270,14 +264,14 @@ export async function appendSummary(
         toolContext,
         "append_summary",
         input,
-        async (operationCtx) => {
-            const block = operationCtx.state.prune.messages.blocksById.get(input.blockId)
-            if (!block) throw new Error(`Block ${input.blockId} not found.`)
+        async (_operationCtx, entry, staging) => {
+            const working = await readStagedBlock(entry, staging, input.blockId)
+            if (!working) throw new Error(`Block ${input.blockId} not found.`)
 
-            const current = activeSummaryText(block)
-            block.pendingEditBuffer = current + input.text
-
-            return `Appended to summary for block ${input.blockId}; changes are staged. Complete all remaining compression and summary edits across affected blocks before calling leave_housekeeping once for the whole maintenance pass.`
+            return {
+                result: `Appended to summary for block ${input.blockId}; changes are staged. Complete all remaining compression and summary edits across affected blocks before calling leave_housekeeping once for the whole maintenance pass.`,
+                edits: [{ kind: "append-summary", blockId: input.blockId, text: input.text }],
+            }
         },
     )
 }

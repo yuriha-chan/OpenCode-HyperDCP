@@ -1,30 +1,24 @@
 import { tool } from "@opencode-ai/plugin"
 import type { ToolContext } from "../compress/types"
 import { finalizeSession } from "../compress/pipeline"
-import type { WithParts } from "../state"
+import type { CompressionBlock, SessionState, WithParts } from "../state"
 import { saveSessionStateStrict } from "../state/persistence"
-import {
-    readHousekeepingCheckpoint,
-    writeHousekeepingDelta,
-    writeHousekeepingDraft,
-} from "../state/housekeeping-draft-store"
-import { finalizePendingBuffers } from "../expand-block"
 import {
     captureEligibleSourceMessages,
     projectEligibleSourceMessages,
     projectHousekeepingHistory,
 } from "./history"
 import { withSessionCoordinator } from "./coordinator"
-import { loadAndReconcileSession } from "./state"
-import { buildEntryGuidance, cloneDraft, publishDraft } from "./state"
-import type { HousekeepingTransaction } from "../state"
-import type { HousekeepingDraft, HousekeepingDraftRef } from "../state"
-import type { Memo } from "../memo"
+import { activeHousekeepingEpisode, buildEntryGuidance, loadAndReconcileSession } from "./state"
+import { LEAVE_QUALIFYING_OPERATIONS, type SharedOperationContext, type ToolExecutionContext } from "./types"
+import type { HousekeepingEpisode } from "./episodes"
+import { housekeepingHistoryEntry } from "./episodes"
 import {
-    LEAVE_QUALIFYING_OPERATIONS,
-    type SharedOperationContext,
-    type ToolExecutionContext,
-} from "./types"
+    createHousekeepingRepository,
+    type HousekeepingEntry,
+} from "./repository"
+import type { CompressionReport, HousekeepingStaging } from "./staging"
+import { persistHousekeepingCommit } from "./commit"
 
 export const ENTER_HOUSEKEEPING_DESCRIPTION =
     "Enter housekeeping mode and return eligible ranges and maintenance guidance. Keep the mode active for the entire maintenance pass: memo updates, planned compression, and all summary edits across affected blocks. Call leave_housekeeping only after completing all intended changes."
@@ -45,28 +39,17 @@ function callIdentity(context: ToolExecutionContext): string | undefined {
     return context.callID || undefined
 }
 
-function completedEntry(
-    state: ToolContext["state"],
+function historyEntry(
+    state: SessionState,
     messageId: string,
     callId: string | undefined,
-): HousekeepingTransaction | undefined {
+): HousekeepingEpisode | undefined {
     return callId
         ? state.housekeepingHistory.find(
-              (transaction) =>
-                  transaction.entryCallId === callId && transaction.entryMessageId === messageId,
+              (episode) =>
+                  episode.entryCallId === callId && episode.entryMessageId === messageId,
           )
         : undefined
-}
-
-function replaceTodoStatus(memo: Memo | null, todos: unknown[]): Memo {
-    const updated = structuredClone(memo ?? [])
-    const topicIndex = updated.findIndex(
-        (item) => typeof item !== "string" && item.topic === "Todo status",
-    )
-    const section = { topic: "Todo status", items: todos.length ? [JSON.stringify(todos)] : [] }
-    if (topicIndex < 0) updated.push(section)
-    else updated[topicIndex] = section
-    return updated
 }
 
 async function fetchTodoItems(ctx: ToolContext, sessionID: string): Promise<unknown[] | undefined> {
@@ -93,6 +76,13 @@ async function fetchTodoItems(ctx: ToolContext, sessionID: string): Promise<unkn
     }
 }
 
+function historicalBlock(block: CompressionBlock): CompressionBlock {
+    const clone = structuredClone(block)
+    delete clone.pendingEditBuffer
+    delete clone.pendingExpandedMessageIds
+    return clone
+}
+
 export async function enterHousekeeping(
     ctx: SharedOperationContext,
     toolContext: ToolExecutionContext,
@@ -101,20 +91,20 @@ export async function enterHousekeeping(
     return withSessionCoordinator(ctx.state, async () => {
         const messages = await ctx.refreshSession(toolContext.sessionID)
         const callId = callIdentity(toolContext)
-        const previous = completedEntry(ctx.state, toolContext.messageID, callId)
+        const previous = historyEntry(ctx.state, toolContext.messageID, callId)
         if (
             previous?.sessionId === toolContext.sessionID &&
             previous.entryMessageId === toolContext.messageID
         )
             return previous.entryGuidance ?? "Housekeeping entry already completed."
-        const active = ctx.state.housekeeping
-        if (active && active.entryCallId === callId) {
-            return (
-                active.entryGuidance ??
-                "Housekeeping is active. Complete all intended memo, compression, and summary work across every affected block before calling leave_housekeeping once for the whole maintenance pass."
-            )
-        }
-        if (active) {
+        if (ctx.state.housekeeping) {
+            const activeEpisode = activeHousekeepingEpisode(ctx.state)
+            if (activeEpisode.entryCallId === callId) {
+                return (
+                    activeEpisode.entryGuidance ??
+                    "Housekeeping is active. Complete all intended memo, compression, and summary work across every affected block before calling leave_housekeeping once for the whole maintenance pass."
+                )
+            }
             throw new Error("Housekeeping is already active; recursive entry is not allowed.")
         }
         if (ctx.state.isSubAgent && !ctx.config.experimental.allowSubAgents) {
@@ -126,12 +116,13 @@ export async function enterHousekeeping(
 
         const todos = await fetchTodos(toolContext.sessionID, messages)
 
-        const priorWork = projectHousekeepingHistory(messages, ctx.state.housekeepingHistory)
+        const historyEntries = ctx.state.housekeepingHistory.map(housekeepingHistoryEntry)
+        const priorWork = projectHousekeepingHistory(messages, historyEntries)
         const sourceMessageIds = captureEligibleSourceMessages(
             messages,
             toolContext.messageID,
             callId ?? "",
-            ctx.state.housekeepingHistory,
+            historyEntries,
         )
         const eligibleBeforeEntry = projectEligibleSourceMessages(priorWork, {
             sourceMessageIds,
@@ -144,44 +135,49 @@ export async function enterHousekeeping(
             ctx.config,
         )
         const entryMessage = messages.find((message) => message.info.id === toolContext.messageID)
-        const baseDraft = cloneDraft(candidateState)
-        const baseRef = await writeHousekeepingDraft(toolContext.sessionID, baseDraft)
-        let draftRef: HousekeepingDraftRef = baseRef
-        if (todos !== undefined) {
-            const todoDraft = structuredClone(baseDraft)
-            todoDraft.memo = replaceTodoStatus(todoDraft.memo, todos)
-            draftRef = await writeHousekeepingDelta(
-                toolContext.sessionID,
-                baseRef,
-                baseDraft,
-                todoDraft,
-            )
+        const repository = ctx.housekeepingRepository ?? createHousekeepingRepository()
+        const episodeId = `${toolContext.sessionID}:${toolContext.messageID}:${callId ?? ""}`
+        const entry: HousekeepingEntry = {
+            episodeId,
+            memo: structuredClone(candidateState.memo),
+            blocks: [...candidateState.prune.messages.blocksById.values()].map(historicalBlock),
         }
-        const transaction: HousekeepingTransaction = {
-            id: `${toolContext.sessionID}:${toolContext.messageID}:${callId ?? ""}`,
+        const entryRef = await repository.persistEntry(toolContext.sessionID, entry)
+        const staging: HousekeepingStaging = {
+            entryEdits:
+                todos === undefined ? [] : [{ kind: "replace-todo-status", todos: structuredClone(todos) }],
+            operations: [],
+            compressionReport: { entries: [] },
+        }
+        const entryCheckpoint = await repository.persistCheckpoint(
+            toolContext.sessionID,
+            episodeId,
+            entryRef,
+            staging,
+        )
+        const reference = { episodeId, entry: entryRef, checkpoint: entryCheckpoint }
+        const episode: HousekeepingEpisode = {
+            id: episodeId,
             sessionId: toolContext.sessionID,
             entryMessageId: toolContext.messageID,
             entryCallId: callId ?? "",
             entryCreatedAt: entryMessage?.info.time.created ?? 0,
             sourceMessageIds,
             baseRevision: candidateState.contentRevision,
-            baseRef,
-            draftRef,
-            operations: {},
-            operationResults: {},
-            operationRecords: [],
             entryGuidance: guidance,
-            operationOrder: [],
-            operationDraftRefs: {},
+            reference,
+            entryCheckpoint,
+            operations: [],
         }
-        candidateState.housekeeping = transaction
+        const workspace = { reference, staging }
+        candidateState.housekeeping = workspace
         candidateState.housekeepingHistory = [
             ...candidateState.housekeepingHistory,
-            structuredClone(transaction),
+            episode,
         ]
         await saveSessionStateStrict(candidateState, ctx.logger)
         ctx.state.messageIds = candidateState.messageIds
-        ctx.state.housekeeping = transaction
+        ctx.state.housekeeping = workspace
         ctx.state.housekeepingHistory = candidateState.housekeepingHistory
         ctx.state.revision = candidateState.revision
         return guidance
@@ -206,18 +202,21 @@ export function createEnterHousekeepingTool(ctx: ToolContext): ReturnType<typeof
     })
 }
 
-function buildCommitReceipt(base: HousekeepingDraft, candidate: HousekeepingDraft): string {
+function buildCommitReceipt(entry: HousekeepingEntry, candidate: SessionState): string {
+    const previousBlocks = new Map(
+        entry.blocks.map((block) => [block.blockId, historicalBlock(block)]),
+    )
     const changed = [...candidate.prune.messages.blocksById.values()]
         .filter((block) => {
-            const before = base.prune.messages.blocksById.get(block.blockId)
-            return !before || JSON.stringify(before) !== JSON.stringify(block)
+            const before = previousBlocks.get(block.blockId)
+            return !before || JSON.stringify(before) !== JSON.stringify(historicalBlock(block))
         })
         .sort((left, right) => left.blockId - right.blockId)
     const affected = changed.length
         ? changed.map((block) => `b${block.blockId} v${block.activeVersionIndex}`).join(", ")
         : "no blocks"
     const memo =
-        JSON.stringify(candidate.memo) === JSON.stringify(base.memo)
+        JSON.stringify(candidate.memo) === JSON.stringify(entry.memo)
             ? "unchanged"
             : candidate.memo
               ? "updated"
@@ -229,91 +228,88 @@ export async function leaveHousekeeping(
     ctx: SharedOperationContext,
     toolContext: ToolExecutionContext,
     args: { force?: boolean },
-    finalize: (sessionID: string, transaction: HousekeepingTransaction) => Promise<void>,
+    finalize: (sessionID: string, compressionReport: CompressionReport) => Promise<void>,
 ): Promise<string> {
     return withSessionCoordinator(ctx.state, async () => {
         await ctx.refreshSession(toolContext.sessionID)
         const callId = callIdentity(toolContext)
         const existingReceipt = callId
             ? ctx.state.housekeepingHistory.find(
-                  (transaction) =>
-                      transaction.sessionId === toolContext.sessionID &&
-                      transaction.completed?.leaveCallId === callId &&
-                      transaction.completed.leaveMessageId === toolContext.messageID,
+                  (episode) =>
+                      episode.sessionId === toolContext.sessionID &&
+                      episode.completed?.leaveCallId === callId &&
+                      episode.completed.leaveMessageId === toolContext.messageID,
               )?.completed?.receipt
             : undefined
         if (existingReceipt) return existingReceipt
-        const transaction = ctx.state.housekeeping
-        if (!transaction) {
+        const workspace = ctx.state.housekeeping
+        if (!workspace) {
             throw new Error("No active housekeeping transaction; call enter_housekeeping first.")
         }
-        if (ctx.state.contentRevision !== transaction.baseRevision) {
+        const episode = activeHousekeepingEpisode(ctx.state)
+        if (ctx.state.contentRevision !== episode.baseRevision) {
             throw new Error(
                 "Committed context changed during housekeeping. Re-enter housekeeping from the current session state before committing.",
             )
         }
-        const hasQualifyingWork = transaction.operationRecords.some((record) =>
-            LEAVE_QUALIFYING_OPERATIONS.has(record.tool),
+        const hasQualifyingWork = workspace.staging.operations.some((operation) =>
+            LEAVE_QUALIFYING_OPERATIONS.has(operation.tool),
         )
         if (!hasQualifyingWork && args.force !== true) {
             throw new Error(
                 "You must finish the compression plan before leaving. If a listed range is not safe as a whole, divide it and compress the safely closed contiguous sub-range; do not abandon compression because the full range is unsuitable. Don't use force=true to leave forcibly unless compression was not planned or no safely closed sub-range can be compressed.",
             )
         }
-        const checkpoint = await readHousekeepingCheckpoint(
-            transaction.sessionId,
-            transaction.draftRef,
-        )
-        const candidateDraft = structuredClone(checkpoint.draft)
-        finalizePendingBuffers(candidateDraft)
-        candidateDraft.protectedSkills = structuredClone(ctx.state.loadedSkills)
-        candidateDraft.nudges = {
-            contextLimitAnchors: new Set(),
-            turnNudgeAnchors: new Set(),
-            iterationNudgeAnchors: new Set(),
-        }
-        const receipt = buildCommitReceipt(checkpoint.base, candidateDraft)
-        const committedDraftRef = await writeHousekeepingDelta(
-            transaction.sessionId,
-            checkpoint.baseRef,
-            checkpoint.base,
-            candidateDraft,
-        )
-        const candidateState = structuredClone(ctx.state)
-        publishDraft(candidateState, candidateDraft)
-        candidateState.contentRevision = transaction.baseRevision + 1
-        const completed = {
-            leaveMessageId: toolContext.messageID,
-            leaveCallId: callId ?? "",
-            receipt,
-            commitRevision: candidateState.revision + 1,
-            committedDraftRef,
-        }
-        const completedTransaction: HousekeepingTransaction = {
-            ...structuredClone(transaction),
-            draftRef: committedDraftRef,
-            completed,
-        }
-        candidateState.housekeeping = null
-        candidateState.housekeepingHistory = candidateState.housekeepingHistory.map((entry) =>
-            entry.id === transaction.id ? structuredClone(completedTransaction) : entry,
-        )
-        await saveSessionStateStrict(candidateState, ctx.logger)
-        publishDraft(ctx.state, candidateDraft)
-        ctx.state.contentRevision = candidateState.contentRevision
-        ctx.state.housekeeping = null
-        ctx.state.housekeepingHistory = candidateState.housekeepingHistory
-        ctx.state.revision = candidateState.revision
+        const repository = ctx.housekeepingRepository ?? createHousekeepingRepository()
+        const compressionReport = structuredClone(workspace.staging.compressionReport)
+        await persistHousekeepingCommit({
+            state: ctx.state,
+            sessionId: toolContext.sessionID,
+            workspace,
+            baseRevision: episode.baseRevision,
+            repository,
+            persistSession: async (candidate, application) => {
+                const entry = await repository.readEntry(
+                    toolContext.sessionID,
+                    workspace.reference.episodeId,
+                    workspace.reference.entry,
+                )
+                const receipt = buildCommitReceipt(entry, candidate)
+                const index = candidate.housekeepingHistory.findIndex(
+                    (item) => item.id === episode.id,
+                )
+                if (index < 0)
+                    throw new Error("Active housekeeping workspace has no matching episode.")
+                const completedEpisode = candidate.housekeepingHistory[index]!
+                completedEpisode.reference = structuredClone(workspace.reference)
+                delete completedEpisode.reverted
+                completedEpisode.completed = {
+                    leaveMessageId: toolContext.messageID,
+                    leaveCallId: callId ?? "",
+                    receipt,
+                    commitRevision: candidate.revision + 1,
+                    application,
+                }
+                candidate.housekeeping = null
+                await saveSessionStateStrict(candidate, ctx.logger)
+                Object.assign(ctx.state, candidate)
+            },
+        })
 
-        if (transaction.notifications?.length) {
+        if (compressionReport.entries.length) {
             try {
-                await finalize(toolContext.sessionID, transaction)
+                await finalize(toolContext.sessionID, compressionReport)
             } catch (error) {
                 ctx.logger.warn("Housekeeping committed, but its notification failed", {
                     error: error instanceof Error ? error.message : String(error),
                 })
             }
         }
+        const receipt = ctx.state.housekeepingHistory.find(
+            (item) => item.id === episode.id,
+        )?.completed?.receipt
+        if (receipt === undefined)
+            throw new Error("Housekeeping completion is missing its saved receipt.")
         return receipt
     })
 }
@@ -331,14 +327,14 @@ export function createLeaveHousekeepingTool(ctx: ToolContext): ReturnType<typeof
                 },
                 toolContext,
                 args,
-                async (sessionID, transaction) => {
+                async (sessionID, compressionReport) => {
                     const messages = await loadSessionMessages(ctx, sessionID)
                     await finalizeSession(
                         ctx,
                         toolContext as unknown as Parameters<typeof finalizeSession>[1],
                         messages,
-                        transaction.notifications ?? [],
-                        transaction.batchTopic,
+                        compressionReport.entries,
+                        compressionReport.topic,
                     )
                 },
             )

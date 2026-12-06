@@ -1,5 +1,5 @@
 import type { SessionRequest, SessionRequestMessage } from "@opencode/plugin/promise/session"
-import { planHousekeepingProjection } from "./housekeeping/history"
+import { planHousekeepingProjection, type HousekeepingHistoryEntry } from "./housekeeping/history"
 import { isOwnedDisplayOnlyMetadata } from "./v2-session"
 import {
     appendToTextPart,
@@ -7,7 +7,7 @@ import {
     skillMessageIdentity,
     stripHallucinationsFromString,
 } from "./messages/utils"
-import type { HousekeepingTransaction, SessionState, SkillContext, WithParts } from "./state"
+import type { SessionState, SkillContext, WithParts } from "./state"
 import type { Logger } from "./logger"
 import type { PluginConfig } from "./config"
 import { contextBlockSummary } from "./messages/block-summary"
@@ -243,7 +243,7 @@ function toolPartId(part: unknown, type: "tool-call" | "tool-result"): string | 
 
 function projectHousekeeping(
     messages: ModelContextRequest["messages"],
-    history: readonly HousekeepingTransaction[],
+    history: readonly HousekeepingHistoryEntry[],
 ): ModelContextRequest["messages"] {
     const parts: Array<{ messageId: string; messageIndex: number; callId?: string }> = []
     const messageIds = messages.map((message) => message.id ?? "")
@@ -295,7 +295,7 @@ function projectHousekeeping(
 
 export function prepareModelContext(
     request: ModelContextRequest,
-    history: readonly HousekeepingTransaction[] = [],
+    history: readonly HousekeepingHistoryEntry[] = [],
     ownedDisplayOnlyIds: ReadonlySet<string> = new Set(),
 ): void {
     request.messages = request.messages.filter((message) => {

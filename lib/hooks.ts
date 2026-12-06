@@ -43,6 +43,7 @@ import { findLastCompactionTimestamp, resetOnCompaction } from "./state/utils"
 import { cacheSystemPromptTokens } from "./ui/utils"
 import { projectHousekeepingHistory, reconcileHousekeepingHistory } from "./housekeeping/history"
 import { withSessionCoordinator } from "./housekeeping/coordinator"
+import { housekeepingHistoryEntry } from "./housekeeping/episodes"
 
 function findLatestUserMessage(state: SessionState, messages: WithParts[]): string | null {
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -125,7 +126,7 @@ export function createChatMessageTransformHandler(
 
             const newMessages = projectHousekeepingHistory(
                 output.messages,
-                state.housekeepingHistory,
+                state.housekeepingHistory.map(housekeepingHistoryEntry),
             )
             output.messages.length = 0
             output.messages.push(...newMessages)

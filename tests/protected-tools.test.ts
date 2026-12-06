@@ -145,7 +145,7 @@ interface RunOptions {
 
 async function runAppend(messages: WithParts[], protectedTools: unknown, options: RunOptions = {}) {
     return appendProtectedTools(
-        createSessionState(),
+        createSessionState().prune.messages,
         "SUMMARY",
         { messageIds: messages.map((message) => message.info.id) } as any,
         { rawMessagesById: new Map(messages.map((message) => [message.info.id, message])) } as any,

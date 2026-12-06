@@ -1,8 +1,9 @@
 import { tool } from "@opencode-ai/plugin"
 import type { ToolContext } from "./compress/types"
-import { editMemo, renderMemo, type MemoContent } from "./memo"
+import { applyMemoEdits, renderMemo, type MemoContent, type MemoEdit } from "./memo"
 import { loadAndReconcileSession, runSharedHousekeepingMutation } from "./housekeeping/state"
 import type { SharedOperationContext, ToolExecutionContext } from "./housekeeping/types"
+import { readStagedMemo } from "./housekeeping/reads"
 
 type TopicInput = {
     topicTitle: string
@@ -66,7 +67,7 @@ export async function editSessionMemo(
         toolContext,
         "edit_memo",
         args,
-        async (operationCtx) => {
+        async (_operationCtx, entry, staging) => {
             const input = args
             if (["content", "oldString", "newString", "replaceAll"].some((key) => key in input)) {
                 throw new Error("Legacy memo edit arguments are not supported")
@@ -79,8 +80,7 @@ export async function editSessionMemo(
                 throw new Error(`Unknown memo action: ${String(input.action)}`)
             }
 
-            let memo = operationCtx.state.memo ?? []
-            const warnings: string[] = []
+            const edits: MemoEdit[] = []
             if (input.action === "append") {
                 const textItems = textItemsSchema.parse(
                     input.textItems === undefined ? [] : input.textItems,
@@ -99,14 +99,12 @@ export async function editSessionMemo(
                 const parent = input.parent as string | undefined
                 let after = input.after as string | undefined
                 for (const content of [...splitTextItems(textItems), ...topics.map(topicContent)]) {
-                    const result = editMemo(memo, {
+                    edits.push({
                         type: "append",
                         content,
                         parent,
                         after,
                     })
-                    memo = result.memo
-                    warnings.push(...result.warnings)
                     if (after !== undefined && typeof content !== "string") {
                         after = parent === undefined ? content.topic : `${parent}/${content.topic}`
                     }
@@ -115,17 +113,22 @@ export async function editSessionMemo(
                 if (typeof input.path !== "string" || !input.path) {
                     throw new Error(`Memo ${input.action} requires a non-empty path`)
                 }
-                const result = editMemo(memo, { type: input.action, path: input.path })
-                memo = result.memo
-                warnings.push(...result.warnings)
+                edits.push({ type: input.action, path: input.path })
             }
 
-            operationCtx.state.memo = memo.length ? memo : null
-            const rendered = operationCtx.state.memo ? renderMemo(operationCtx.state.memo) : ""
-            const outcome = operationCtx.state.memo
+            const { memo, warnings } = applyMemoEdits(
+                (await readStagedMemo(entry, staging)) ?? [],
+                edits,
+            )
+            const nextMemo = memo.length ? memo : null
+            const rendered = nextMemo ? renderMemo(nextMemo) : ""
+            const outcome = nextMemo
                 ? `Memo edited (${rendered.length} rendered characters).`
                 : "Memo cleared."
-            return [outcome, ...warnings].join("\n")
+            return {
+                result: [outcome, ...warnings].join("\n"),
+                edits: [{ kind: "edit-memo", edits }],
+            }
         },
     )
 }

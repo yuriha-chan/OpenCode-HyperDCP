@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { Logger } from "../lib/logger"
-import { syncCompressionBlocks } from "../lib/messages/sync"
+import { resolveCompressionBlockActivity, syncCompressionBlocks } from "../lib/messages/sync"
 import { createSessionState, type WithParts } from "../lib/state"
 import type { CompressionBlock, PrunedMessageEntry } from "../lib/state/types"
 
@@ -77,6 +77,67 @@ function entrySnapshot(entry: PrunedMessageEntry): PrunedMessageEntry {
         activeBlockIds: [...entry.activeBlockIds],
     }
 }
+
+test("block activity resolution preserves user deactivation and does not use summary selection", () => {
+    const block = makeBlock({
+        active: false,
+        activeVersionIndex: 0,
+        effectiveMessageIds: ["m1"],
+        deactivatedAt: 5,
+        deactivatedByBlockId: 9,
+    })
+    const before = structuredClone(block)
+    const ids = new Set(["origin", "m1"])
+    assert.deepEqual(resolveCompressionBlockActivity(block, ids, 123), {
+        active: true,
+        deactivatedAt: undefined,
+        deactivatedByBlockId: undefined,
+        missingOrigin: false,
+    })
+    const userDeactivated = { ...block, deactivatedByUser: true }
+    assert.deepEqual(resolveCompressionBlockActivity(userDeactivated, ids, 123), {
+        active: false,
+        deactivatedAt: 5,
+        deactivatedByBlockId: 9,
+        missingOrigin: false,
+    })
+    assert.deepEqual(
+        resolveCompressionBlockActivity({ ...userDeactivated, deactivatedAt: undefined }, ids, 123),
+        {
+            active: false,
+            deactivatedAt: 123,
+            deactivatedByBlockId: 9,
+            missingOrigin: false,
+        },
+    )
+    assert.deepEqual(block, before)
+    assert.deepEqual(userDeactivated, { ...before, deactivatedByUser: true })
+    assert.deepEqual([...ids], ["origin", "m1"])
+})
+
+test("block activity resolution deactivates unavailable coverage at the supplied time", () => {
+    const block = makeBlock({
+        effectiveMessageIds: ["m1"],
+        deactivatedByUser: true,
+        deactivatedAt: 5,
+        deactivatedByBlockId: 9,
+    })
+    const before = structuredClone(block)
+    for (const ids of [new Set(["m1"]), new Set(["origin"])]) {
+        assert.deepEqual(resolveCompressionBlockActivity(block, ids, 456), {
+            active: false,
+            deactivatedAt: 456,
+            deactivatedByBlockId: undefined,
+            missingOrigin: true,
+        })
+    }
+    assert.equal(
+        resolveCompressionBlockActivity({ ...block, compressMessageId: "" }, new Set(["m1"]), 456)
+            .missingOrigin,
+        true,
+    )
+    assert.deepEqual(block, before)
+})
 
 test("syncCompressionBlocks appends overlapping block coverage in block creation order", () => {
     const state = createSessionState()

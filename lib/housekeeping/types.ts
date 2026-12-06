@@ -2,6 +2,7 @@ import type { PluginConfig } from "../config"
 import type { Logger } from "../logger"
 import type { PromptStore } from "../prompts/store"
 import type { SessionState, WithParts } from "../state"
+import type { HousekeepingRepository } from "./repository"
 
 export interface ToolExecutionContext {
     sessionID: string
@@ -15,6 +16,7 @@ export interface SharedOperationContext {
     config: PluginConfig
     prompts: PromptStore
     refreshSession(sessionID: string): Promise<WithParts[]>
+    housekeepingRepository?: HousekeepingRepository
 }
 
 export interface GuardOperationContext {

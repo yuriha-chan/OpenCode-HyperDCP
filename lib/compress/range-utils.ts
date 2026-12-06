@@ -1,4 +1,3 @@
-import type { SessionState } from "../state"
 import { resolveAnchorMessageId, resolveBoundaryIds, resolveSelection } from "./search"
 import type { CompressRangeToolArgs, ResolvedRangeCompression, SearchContext } from "./types"
 
@@ -32,7 +31,7 @@ export function validateArgs(args: CompressRangeToolArgs): void {
 export function resolveRanges(
     args: CompressRangeToolArgs,
     searchContext: SearchContext,
-    state: SessionState,
+    messageRefs: ReadonlyMap<string, string>,
 ): ResolvedRangeCompression[] {
     return args.content.map((entry, index) => {
         const normalizedEntry = {
@@ -43,7 +42,7 @@ export function resolveRanges(
 
         const { startReference, endReference } = resolveBoundaryIds(
             searchContext,
-            state,
+            messageRefs,
             normalizedEntry.startId,
             normalizedEntry.endId,
         )

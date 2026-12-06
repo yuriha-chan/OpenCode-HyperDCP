@@ -1,9 +1,9 @@
 import { tool } from "@opencode-ai/plugin"
 import type { ToolContext } from "./compress/types"
-import type { CompressionBlock } from "./state/types"
+import { validateSummaryVersion } from "./housekeeping/staging-block"
 import { loadAndReconcileSession, runSharedHousekeepingMutation } from "./housekeeping/state"
 import type { SharedOperationContext, ToolExecutionContext } from "./housekeeping/types"
-import { materializePendingSummary } from "./expand-block"
+import { readStagedBlock } from "./housekeeping/reads"
 
 export interface ToggleSummaryVersionInput {
     blockId: number
@@ -30,20 +30,6 @@ function versionLabel(idx: number): string {
     return `v${idx}`
 }
 
-function validateVersion(block: CompressionBlock, version: number): number {
-    if (!Number.isInteger(version) || version < 0) {
-        throw new Error(
-            `Invalid version "${version}". Use 0 for disabled, 1 for original, 2+ for rewrites.`,
-        )
-    }
-    if (version === 0) return 0
-    if (version === 1) return 1
-    if (version - 2 < block.summaryVersions.length) return version
-    throw new Error(
-        `Version ${version} does not exist. Available: 0 (disabled) through ${block.summaryVersions.length + 1}.`,
-    )
-}
-
 export async function toggleSummaryVersion(
     ctx: SharedOperationContext,
     toolContext: ToolExecutionContext,
@@ -54,35 +40,30 @@ export async function toggleSummaryVersion(
         toolContext,
         "toggle_summary_version",
         input,
-        async (operationCtx) => {
+        async (operationCtx, entry, staging) => {
             if (!operationCtx.state.autotoggle) {
                 throw new Error(
                     "Autotoggle is disabled. Run /dcp autotoggle on to allow the LLM to toggle summary versions.",
                 )
             }
 
-            const block = operationCtx.state.prune.messages.blocksById.get(input.blockId)
-            if (!block) {
+            const working = await readStagedBlock(entry, staging, input.blockId)
+            if (!working) {
                 throw new Error(
                     `Block ${input.blockId} not found. Use fetch_summary_versions to inspect blocks.`,
                 )
             }
 
-            const validationBlock =
-                block.pendingEditBuffer === undefined
-                    ? block
-                    : {
-                          ...block,
-                          summaryVersions: [
-                              ...block.summaryVersions,
-                              block.pendingEditBuffer.trim(),
-                          ],
-                      }
-            const newIndex = validateVersion(validationBlock, input.version)
-            materializePendingSummary(block)
-            block.activeVersionIndex = newIndex
+            const newIndex = validateSummaryVersion(
+                working.block,
+                input.version,
+                working.pendingDocument,
+            )
 
-            return `Block #${block.blockId} summary set to ${versionLabel(newIndex)}.`
+            return {
+                result: `Block #${working.block.blockId} summary set to ${versionLabel(newIndex)}.`,
+                edits: [{ kind: "select-version", blockId: input.blockId, version: input.version }],
+            }
         },
     )
 }

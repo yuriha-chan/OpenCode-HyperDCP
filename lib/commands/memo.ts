@@ -3,6 +3,7 @@ import type { SessionState, WithParts } from "../state"
 import { parseMemo, renderMemo } from "../memo"
 import { getCurrentParams } from "../token-utils"
 import type { CommandSendMessage } from "./output"
+import { commandMemo, type CommandStaging } from "./staging"
 
 export interface MemoCommandContext {
     sendMessage: CommandSendMessage
@@ -10,14 +11,20 @@ export interface MemoCommandContext {
     logger: Logger
     sessionId: string
     messages: WithParts[]
+    housekeeping?: CommandStaging
 }
 
 export async function handleMemoCommand(ctx: MemoCommandContext, args: string[]): Promise<void> {
-    const { sendMessage, state, logger, sessionId, messages } = ctx
+    const { sendMessage, state, logger, messages, housekeeping } = ctx
     const subcommand = args[0]?.toLowerCase() || "show"
+    const memo = await commandMemo(state, housekeeping)
 
     if (subcommand === "clear") {
-        state.memo = null
+        if (housekeeping) {
+            housekeeping.edits.push({ kind: "replace-memo", memo: null })
+        } else {
+            state.memo = null
+        }
         const params = getCurrentParams(state, messages, logger)
         await sendMessage("Memo cleared.", params)
         return
@@ -25,11 +32,16 @@ export async function handleMemoCommand(ctx: MemoCommandContext, args: string[])
 
     if (subcommand === "set") {
         const content = args.slice(1).join(" ").trim()
-        const memo = parseMemo(content)
-        state.memo = memo.length > 0 ? memo : null
+        const parsed = parseMemo(content)
+        const nextMemo = parsed.length > 0 ? parsed : null
+        if (housekeeping) {
+            housekeeping.edits.push({ kind: "replace-memo", memo: nextMemo })
+        } else {
+            state.memo = nextMemo
+        }
         const params = getCurrentParams(state, messages, logger)
-        const msg = state.memo
-            ? `Memo set (${renderMemo(state.memo).length} chars). Use /dcp memo show to view.`
+        const msg = nextMemo
+            ? `Memo set (${renderMemo(nextMemo).length} chars). Use /dcp memo show to view.`
             : "Memo cleared."
         await sendMessage(msg, params)
         return
@@ -37,9 +49,9 @@ export async function handleMemoCommand(ctx: MemoCommandContext, args: string[])
 
     // Default: show
     const params = getCurrentParams(state, messages, logger)
-    if (!state.memo) {
+    if (!memo) {
         await sendMessage("Memo is empty. Use /dcp memo set <text> to set it.", params)
         return
     }
-    await sendMessage(`[Memo]\n${renderMemo(state.memo)}`, params)
+    await sendMessage(`[Memo]\n${renderMemo(memo)}`, params)
 }
