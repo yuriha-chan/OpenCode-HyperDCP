@@ -94,6 +94,20 @@ import {
     type V2SessionMessage,
 } from "./lib/v2-session"
 
+function skillResultText(content: unknown): string {
+    if (typeof content === "string") return content
+    if (!Array.isArray(content))
+        throw new Error("Invalid native skill result content: expected text or content blocks.")
+    return content
+        .filter((block) => block?.type === "text")
+        .map((block) => {
+            if (typeof block.text !== "string")
+                throw new Error("Invalid native skill result text block: expected a string.")
+            return block.text
+        })
+        .join("\n")
+}
+
 function compressDisabledByV2Rules(rules: ReadonlyArray<V2PermissionRule>): boolean {
     let match: V2PermissionRule | undefined
     for (let index = rules.length - 1; index >= 0; index -= 1) {
@@ -435,7 +449,11 @@ const definition = {
                 event.sessionID,
                 event.id,
                 { name },
-                { title: name, output: event.result.content, metadata: event.result.metadata },
+                {
+                    title: name,
+                    output: skillResultText(event.result.content),
+                    metadata: event.result.metadata,
+                },
                 event.input as Record<string, unknown>,
             )
         })

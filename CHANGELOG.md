@@ -3,6 +3,13 @@
 All notable changes to OpenCode-HyperDCP are documented here. This project follows
 [Semantic Versioning](https://semver.org/).
 
+## [102.0.1]
+
+### Fixed
+
+- OpenCode v2 skill loading accepts normalized content blocks and stores their text
+  without passing structured content to the string-only skill recorder.
+
 ## [102.0.0]
 
 ### Added

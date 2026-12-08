@@ -932,46 +932,59 @@ test("v2 skill reload leaves unknown ids to the host and propagates inventory fa
     )
 })
 
-test("v2 skill load records host results and retains host arguments for unload", async (t) => {
-    const h = await createHousekeepingHarness(t)
-    await h.render()
-    const v2Harness = await createV2Harness(t, {
-        root: h.root,
-        sessionID: h.sessionID,
-        contextMessages: toV2History(h.history),
+for (const content of [
+    "Write the final report with concrete evidence.",
+    [{ type: "text", text: "Write the final report with concrete evidence." }],
+    [
+        { type: "text", text: "Write the final report" },
+        { type: "image", data: "not skill instructions", mimeType: "image/png" },
+        { type: "text", text: "with concrete evidence." },
+    ],
+]) {
+    test(`v2 skill load records ${typeof content === "string" ? "string" : `${content.length}-block`} host results and retains host arguments for unload`, async (t) => {
+        const h = await createHousekeepingHarness(t)
+        await h.render()
+        const v2Harness = await createV2Harness(t, {
+            root: h.root,
+            sessionID: h.sessionID,
+            contextMessages: toV2History(h.history),
+        })
+        const input = { id: "report" }
+        const result = {
+            content,
+            output: {
+                directory: "/skills/report",
+                content: "Write the final report with concrete evidence.",
+            },
+            metadata: { name: "Report", directory: "/skills/report" },
+        }
+        const original = structuredClone({ input, result })
+        await v2Harness.afterTool({ tool: "skill", input, status: "completed", result })
+        const persisted = JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8"))
+        assert.deepEqual(persisted.loadedSkills, [
+            {
+                name: "Report",
+                callId: "call_skill_load",
+                input: { id: "report" },
+                title: "Report",
+                output:
+                    Array.isArray(content) && content.length > 1
+                        ? "Write the final report\nwith concrete evidence."
+                        : "Write the final report with concrete evidence.",
+                metadata: result.metadata,
+            },
+        ])
+        assert.deepEqual({ input, result }, original)
+        assert.equal(
+            await v2Harness.execute("unload_skill", { name: "Report" }),
+            'Unloaded skill "Report".',
+        )
+        assert.deepEqual(
+            JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8")).loadedSkills,
+            [],
+        )
     })
-    const input = { id: "report" }
-    const result = {
-        content: "Write the final report with concrete evidence.",
-        output: {
-            directory: "/skills/report",
-            content: "Write the final report with concrete evidence.",
-        },
-        metadata: { name: "Report", directory: "/skills/report" },
-    }
-    const original = structuredClone({ input, result })
-    await v2Harness.afterTool({ tool: "skill", input, status: "completed", result })
-    const persisted = JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8"))
-    assert.deepEqual(persisted.loadedSkills, [
-        {
-            name: "Report",
-            callId: "call_skill_load",
-            input: { id: "report" },
-            title: "Report",
-            output: result.content,
-            metadata: result.metadata,
-        },
-    ])
-    assert.deepEqual({ input, result }, original)
-    assert.equal(
-        await v2Harness.execute("unload_skill", { name: "Report" }),
-        'Unloaded skill "Report".',
-    )
-    assert.deepEqual(
-        JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8")).loadedSkills,
-        [],
-    )
-})
+}
 
 test("v2 skill load ignores failed and unrelated events and rejects malformed successful results", async (t) => {
     const h = await createHousekeepingHarness(t)
@@ -1004,6 +1017,35 @@ test("v2 skill load ignores failed and unrelated events and rejects malformed su
         }),
         /skill name.*non-empty string/,
     )
+    assert.deepEqual(
+        JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8")).loadedSkills,
+        [],
+    )
+})
+
+test("v2 skill load rejects malformed content without persisting a skill", async (t) => {
+    const h = await createHousekeepingHarness(t)
+    await h.render()
+    const v2Harness = await createV2Harness(t, {
+        root: h.root,
+        sessionID: h.sessionID,
+        contextMessages: toV2History(h.history),
+    })
+    for (const content of [
+        undefined,
+        { text: "Not a content block array" },
+        [{ type: "text", text: 42 }],
+    ]) {
+        await assert.rejects(
+            v2Harness.afterTool({
+                tool: "skill",
+                input: { id: "report" },
+                status: "completed",
+                result: { content, metadata: { name: "Report" } },
+            }),
+            /Invalid native skill result/,
+        )
+    }
     assert.deepEqual(
         JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8")).loadedSkills,
         [],
