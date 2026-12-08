@@ -1256,7 +1256,10 @@ test("edit_memo removes split lines independently by prefix at the root and in a
     await h.run("edit_memo", { action: "remove", path: "//beta" })
     await h.run("edit_memo", { action: "remove", path: "Plan//nested beta" })
 
-    assert.deepEqual(await memoWithStagedChanges(h), ["alpha", { topic: "Plan", items: ["nested alpha"] }])
+    assert.deepEqual(await memoWithStagedChanges(h), [
+        "alpha",
+        { topic: "Plan", items: ["nested alpha"] },
+    ])
     assert.equal(await h.readMemo(), "alpha\n# Plan\nnested alpha")
     await h.leave({ force: true })
 })
@@ -1272,10 +1275,7 @@ test("edit_memo rejects a duplicate introduced by splitting without changing the
         /duplicate/i,
     )
 
-    assert.deepEqual(
-        await memoWithStagedChanges(h),
-        staged,
-    )
+    assert.deepEqual(await memoWithStagedChanges(h), staged)
     assert.equal(await h.readMemo(), "Draft memo.")
     await h.leave({ force: true })
 })
@@ -1688,7 +1688,11 @@ test("public configuration loads each subagent protection mode", async (t) => {
     const configPath = `${h.root}/.opencode/dcp.jsonc`
 
     for (const mode of ["none", "metadata", "full"]) {
-        await writeFile(configPath, JSON.stringify({ compress: { protectSubagent: mode } }), "utf-8")
+        await writeFile(
+            configPath,
+            JSON.stringify({ compress: { protectSubagent: mode } }),
+            "utf-8",
+        )
         const configured = getConfig(ctx)
         assert.equal(configured.compress.protectSubagent, mode)
     }
@@ -1888,9 +1892,7 @@ for (const failure of ["missing", "corrupt"] as const) {
         assert.equal(await readFile(getSessionFilePath(h.sessionID), "utf-8"), manifestBefore)
         assert.deepEqual(liveCheckpointSummary(h.ctx.state), liveBefore)
         assert.ok(
-            readApplication.mock.calls.some(
-                (call) => call.arguments[1].episodeId === episodeAId,
-            ),
+            readApplication.mock.calls.some((call) => call.arguments[1].episodeId === episodeAId),
         )
         assert.ok(realReadEpisodeIds.includes(episodeBId))
 
@@ -2114,8 +2116,7 @@ test("entry and leave persist ordered distinct source message IDs without host p
     assert.equal(new Set(sourceMessageIds).size, sourceMessageIds.length)
     assert.equal(sourceMessageIds.at(-1), entryId)
     assert.ok(sourceMessageIds.includes("source-1"))
-    for (const legacy of ["entryPartId", "sourceParts"])
-        assert.equal(episode[legacy], undefined)
+    for (const legacy of ["entryPartId", "sourceParts"]) assert.equal(episode[legacy], undefined)
 
     await h.run("edit_memo", { action: "append", textItems: ["Memo."] })
     await h.leave({ force: true })
@@ -2123,8 +2124,7 @@ test("entry and leave persist ordered distinct source message IDs without host p
     manifest = await readPersistedFixture(h.sessionID)
     episode = recordOf((manifest.housekeepingHistory ?? []).at(-1))
     assert.ok(episode)
-    for (const legacy of ["entryPartId", "sourceParts"])
-        assert.equal(episode[legacy], undefined)
+    for (const legacy of ["entryPartId", "sourceParts"]) assert.equal(episode[legacy], undefined)
     assert.equal(recordOf(episode.completed)?.leavePartId, undefined)
     const operations = episode.operations
     assert.ok(Array.isArray(operations))

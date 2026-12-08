@@ -41,8 +41,16 @@ test("commit persistence saves application details before the candidate session 
     const repository = createHousekeepingRepository()
     const sessionId = `commit-${randomUUID()}`
     const { entry, episode } = await persistValidEpisode(repository, sessionId)
-    const staging = stagingOf([], [operation("memo-message", "memo-call", "Added.", [appendMemo("Alpha")])])
-    episode.checkpoint = await repository.persistCheckpoint(sessionId, episode.episodeId, episode.entry, staging)
+    const staging = stagingOf(
+        [],
+        [operation("memo-message", "memo-call", "Added.", [appendMemo("Alpha")])],
+    )
+    episode.checkpoint = await repository.persistCheckpoint(
+        sessionId,
+        episode.episodeId,
+        episode.entry,
+        staging,
+    )
     const workspace = { reference: episode, staging }
     const state = createSessionState()
     state.sessionId = sessionId
@@ -61,7 +69,12 @@ test("commit persistence saves application details before the candidate session 
         await saveSessionStateStrict(candidate, new Logger(false))
     })
     const saved = await persistHousekeepingCommit({
-        state, sessionId, workspace, baseRevision: 4, repository, persistSession,
+        state,
+        sessionId,
+        workspace,
+        baseRevision: 4,
+        repository,
+        persistSession,
     })
     assert.equal(persistSession.mock.callCount(), 1)
     assert.equal(saved.candidate.revision, 8)
@@ -82,8 +95,16 @@ test("commit persistence rejects stale revisions and failed dependencies without
     const repository = createHousekeepingRepository()
     const sessionId = `commit-failure-${randomUUID()}`
     const { entry, episode } = await persistValidEpisode(repository, sessionId)
-    const staging = stagingOf([], [operation("memo-message", "memo-call", "Added.", [appendMemo("Alpha")])])
-    episode.checkpoint = await repository.persistCheckpoint(sessionId, episode.episodeId, episode.entry, staging)
+    const staging = stagingOf(
+        [],
+        [operation("memo-message", "memo-call", "Added.", [appendMemo("Alpha")])],
+    )
+    episode.checkpoint = await repository.persistCheckpoint(
+        sessionId,
+        episode.episodeId,
+        episode.entry,
+        staging,
+    )
     const workspace = { reference: episode, staging }
     const state = createSessionState()
     state.memo = structuredClone(entry.memo)
@@ -94,28 +115,44 @@ test("commit persistence rejects stale revisions and failed dependencies without
     const persistApplication = t.mock.fn(repository.persistApplication)
     const persistSession = t.mock.fn(async () => {})
     const dependencies = {
-        state, sessionId, workspace, baseRevision: 3,
-        repository: { ...repository, readEntry, persistApplication }, persistSession,
+        state,
+        sessionId,
+        workspace,
+        baseRevision: 3,
+        repository: { ...repository, readEntry, persistApplication },
+        persistSession,
     }
-    await assert.rejects(persistHousekeepingCommit(dependencies), /Committed context changed during housekeeping/)
+    await assert.rejects(
+        persistHousekeepingCommit(dependencies),
+        /Committed context changed during housekeeping/,
+    )
     assert.equal(readEntry.mock.callCount(), 0)
     assert.equal(persistApplication.mock.callCount(), 0)
     assert.equal(persistSession.mock.callCount(), 0)
     dependencies.baseRevision = 4
     const readFailure = new Error("Entry unavailable.")
-    readEntry.mock.mockImplementation(async () => { throw readFailure })
+    readEntry.mock.mockImplementation(async () => {
+        throw readFailure
+    })
     await assert.rejects(persistHousekeepingCommit(dependencies), (error) => error === readFailure)
     assert.equal(readEntry.mock.callCount(), 1)
     assert.equal(persistApplication.mock.callCount(), 0)
     readEntry.mock.mockImplementation(repository.readEntry)
     const detailFailure = new Error("Application unavailable.")
-    persistApplication.mock.mockImplementation(async () => { throw detailFailure })
-    await assert.rejects(persistHousekeepingCommit(dependencies), (error) => error === detailFailure)
+    persistApplication.mock.mockImplementation(async () => {
+        throw detailFailure
+    })
+    await assert.rejects(
+        persistHousekeepingCommit(dependencies),
+        (error) => error === detailFailure,
+    )
     assert.equal(persistApplication.mock.callCount(), 1)
     assert.equal(persistSession.mock.callCount(), 0)
     persistApplication.mock.mockImplementation(repository.persistApplication)
     const rootFailure = new Error("Session unavailable.")
-    persistSession.mock.mockImplementation(async () => { throw rootFailure })
+    persistSession.mock.mockImplementation(async () => {
+        throw rootFailure
+    })
     await assert.rejects(persistHousekeepingCommit(dependencies), (error) => error === rootFailure)
     assert.equal(persistSession.mock.callCount(), 1)
     assert.deepEqual(state, before)

@@ -167,7 +167,9 @@ function v2ToolPart(part: any): V2Message {
             state: {
                 status: "completed",
                 input: state.input ?? {},
-                content: [{ type: "text", text: typeof state.output === "string" ? state.output : "" }],
+                content: [
+                    { type: "text", text: typeof state.output === "string" ? state.output : "" },
+                ],
             },
             time,
         }
@@ -225,10 +227,7 @@ function toV2History(messages: WithParts[]): V2Message[] {
     })
 }
 
-function v2Compaction(
-    status: "running" | "completed" | "failed",
-    created: number,
-): V2Message {
+function v2Compaction(status: "running" | "completed" | "failed", created: number): V2Message {
     const base = {
         id: `msg_compaction_${status}_${created}`,
         type: "compaction",
@@ -277,9 +276,15 @@ async function writeV2Config(
             compress: {
                 permission: options.compressPermission ?? "allow",
                 showCompression: options.showCompression ?? false,
-                ...(options.compressMode ? { mode: options.compressMode, minCompressTokens: 0 } : {}),
-                ...(options.nudgeForce ? { nudgeForce: options.nudgeForce, minContextLimit: 0 } : {}),
-                ...(options.maxContextLimit !== undefined ? { maxContextLimit: options.maxContextLimit } : {}),
+                ...(options.compressMode
+                    ? { mode: options.compressMode, minCompressTokens: 0 }
+                    : {}),
+                ...(options.nudgeForce
+                    ? { nudgeForce: options.nudgeForce, minContextLimit: 0 }
+                    : {}),
+                ...(options.maxContextLimit !== undefined
+                    ? { maxContextLimit: options.maxContextLimit }
+                    : {}),
             },
             manualMode: { enabled: options.manualModeEnabled ?? false },
             housekeeping: { allowedTools: options.allowedTools ?? [] },
@@ -295,13 +300,19 @@ async function createV2Harness(t: TestContext, options: V2HarnessOptions) {
     await writeV2Config(options.root, options)
     const definitions: any[] = []
     const hostSkillExecute = t.mock.fn(async () => ({ content: "Host skill output" }))
-    if (options.skills) definitions.push({
-        name: "skill", description: "Host skill loader", input: { hostSchema: true },
-        execute: hostSkillExecute,
-    })
+    if (options.skills)
+        definitions.push({
+            name: "skill",
+            description: "Host skill loader",
+            input: { hostSchema: true },
+            execute: hostSkillExecute,
+        })
     const listSkills = t.mock.fn(async (_input: { location: { directory: string } }) => {
         if (options.skillListError) throw options.skillListError
-        return { location: { directory: options.root }, data: structuredClone(options.skills ?? []) }
+        return {
+            location: { directory: options.root },
+            data: structuredClone(options.skills ?? []),
+        }
     })
     const histories = new Map<string, V2Message[]>([
         [options.sessionID, structuredClone(options.contextMessages ?? [])],
@@ -317,9 +328,7 @@ async function createV2Harness(t: TestContext, options: V2HarnessOptions) {
     let agentError = options.agentError
     let assertError = options.assertError
     let agentRules = structuredClone(
-        options.agentRules ?? [
-            { action: "*", resource: "*", effect: "allow" as const },
-        ],
+        options.agentRules ?? [{ action: "*", resource: "*", effect: "allow" as const }],
     )
     const context = t.mock.fn(async (input: { sessionID: string }) => {
         if (contextError) throw contextError
@@ -347,19 +356,15 @@ async function createV2Harness(t: TestContext, options: V2HarnessOptions) {
         if (assertError) throw assertError
     })
     const sessionHooks = new Map<string, (input: unknown) => unknown>()
-    const hook = t.mock.fn(
-        async (name: string, callback: (input: unknown) => unknown) => {
-            sessionHooks.set(name, callback)
-            return { dispose: async () => {} }
-        },
-    )
+    const hook = t.mock.fn(async (name: string, callback: (input: unknown) => unknown) => {
+        sessionHooks.set(name, callback)
+        return { dispose: async () => {} }
+    })
     const toolHooks = new Map<string, (input: any) => unknown>()
-    const toolHook = t.mock.fn(
-        async (name: string, callback: (input: unknown) => unknown) => {
-            toolHooks.set(name, callback)
-            return { dispose: async () => {} }
-        },
-    )
+    const toolHook = t.mock.fn(async (name: string, callback: (input: unknown) => unknown) => {
+        toolHooks.set(name, callback)
+        return { dispose: async () => {} }
+    })
     const add = t.mock.fn((definition: any) => {
         definitions.push(definition)
     })
@@ -429,9 +434,12 @@ async function createV2Harness(t: TestContext, options: V2HarnessOptions) {
             ...(options.commandSurface ? { prompt, synthetic } : {}),
         },
         agent: { get: getAgent },
-        model: { list: t.mock.fn(async (_input: { location: { directory: string } }) => ({
-            location: { directory: options.root }, data: options.models ?? [],
-        })) },
+        model: {
+            list: t.mock.fn(async (_input: { location: { directory: string } }) => ({
+                location: { directory: options.root },
+                data: options.models ?? [],
+            })),
+        },
         permission: { assert: assertPermission },
         tool: { transform, hook: toolHook },
         command: { transform: commandTransform },
@@ -618,9 +626,7 @@ async function createV2Harness(t: TestContext, options: V2HarnessOptions) {
         ) {
             const sessionID = callOptions.sessionID ?? options.sessionID
             const messages = histories.get(sessionID) ?? []
-            messages.push(
-                v2ToolCallMessage(sessionID, messageID, callID, name, input, callOptions),
-            )
+            messages.push(v2ToolCallMessage(sessionID, messageID, callID, name, input, callOptions))
             histories.set(sessionID, messages)
         },
         setSessionInfo(info: Record<string, unknown>) {
@@ -652,39 +658,121 @@ test("v2 subagent context observes running executions, persists steering and inj
     await h.render()
     const file = getSessionFilePath(h.sessionID)
     const persisted = JSON.parse(await readFile(file, "utf8"))
-    persisted.protectedSkills = [{ name: "Report", callId: "skill-original", input: { id: "report" }, title: "Report", output: "Skill instructions", metadata: {} }]
+    persisted.protectedSkills = [
+        {
+            name: "Report",
+            callId: "skill-original",
+            input: { id: "report" },
+            title: "Report",
+            output: "Skill instructions",
+            metadata: {},
+        },
+    ]
     await writeFile(file, JSON.stringify(persisted))
     const history = toV2History(h.history)
-    for (const [id, call] of [["msg_child_start", "call_start"], ["msg_child_steer", "call_steer"]]) {
-        history.push({ id, sessionID: h.sessionID, type: "assistant", time: { created: 1 }, agent: "build", model: { id: "test", providerID: "test" }, content: [{ type: "tool", id: call, name: "subagent", time: { created: 1 }, state: { status: "completed", input: { description: "Investigate parser", prompt: "Check records", sessionID: "child-running" }, content: [{ type: "text", text: "Running" }], metadata: { sessionID: "child-running", status: "running" } } }] } as any)
+    for (const [id, call] of [
+        ["msg_child_start", "call_start"],
+        ["msg_child_steer", "call_steer"],
+    ]) {
+        history.push({
+            id,
+            sessionID: h.sessionID,
+            type: "assistant",
+            time: { created: 1 },
+            agent: "build",
+            model: { id: "test", providerID: "test" },
+            content: [
+                {
+                    type: "tool",
+                    id: call,
+                    name: "subagent",
+                    time: { created: 1 },
+                    state: {
+                        status: "completed",
+                        input: {
+                            description: "Investigate parser",
+                            prompt: "Check records",
+                            sessionID: "child-running",
+                        },
+                        content: [{ type: "text", text: "Running" }],
+                        metadata: { sessionID: "child-running", status: "running" },
+                    },
+                },
+            ],
+        } as any)
     }
-    const v2Harness = await createV2Harness(t, { root: h.root, sessionID: h.sessionID, contextMessages: history })
-    const request = { sessionID: h.sessionID, messages: [{ id: h.history[0]!.info.id, role: "user", content: [{ type: "text", text: "Continue" }] }], options: {} }
+    const v2Harness = await createV2Harness(t, {
+        root: h.root,
+        sessionID: h.sessionID,
+        contextMessages: history,
+    })
+    const request = {
+        sessionID: h.sessionID,
+        messages: [
+            {
+                id: h.history[0]!.info.id,
+                role: "user",
+                content: [{ type: "text", text: "Continue" }],
+            },
+        ],
+        options: {},
+    }
     await v2Harness.projectContext(request)
-    const skillIndex = request.messages.findIndex(message => message.role === "tool")
+    const skillIndex = request.messages.findIndex((message) => message.role === "tool")
     assert.ok(skillIndex >= 0)
     assert.match(JSON.stringify(request.messages[skillIndex + 1]), /session: child-running/)
     assert.match(JSON.stringify(request.messages[skillIndex + 1]), /status: running/)
     const entries = JSON.parse(await readFile(file, "utf8")).subagentExecutions
     assert.equal(entries.length, 1)
     assert.equal(entries[0].callingMessageId, "msg_child_start")
-    assert.deepEqual(entries[0].steeringMessages, [{ messageId: "msg_child_steer", callId: "call_steer" }])
+    assert.deepEqual(entries[0].steeringMessages, [
+        { messageId: "msg_child_steer", callId: "call_steer" },
+    ])
     await v2Harness.projectContext(request)
-    assert.equal(request.messages.filter(message => JSON.stringify(message).includes("session: child-running")).length, 1)
+    assert.equal(
+        request.messages.filter((message) =>
+            JSON.stringify(message).includes("session: child-running"),
+        ).length,
+        1,
+    )
 })
 
 test("v1 subagent context persists delivered foreground reports without child refresh", async (t) => {
     const h = await createHousekeepingHarness(t)
     h.config.experimental.allowSubAgents = true
     const history = structuredClone(h.history)
-    history.push({ info: { ...history.find(message => message.info.role === "assistant")!.info, id: "msg_task_result" }, parts: [{ id: "part_task", messageID: "msg_task_result", sessionID: h.sessionID, type: "tool", callID: "call_task", tool: "task", state: { status: "completed", input: { description: "Investigate parser", prompt: "Check records" }, title: "Investigate parser", metadata: { sessionId: "child-completed" }, output: '<task id="child-completed" state="completed">\n<task_result>DELIVERED_FIRST</task_result>\n</task>', time: { start: 1, end: 2 } } }] } as any)
+    history.push({
+        info: {
+            ...history.find((message) => message.info.role === "assistant")!.info,
+            id: "msg_task_result",
+        },
+        parts: [
+            {
+                id: "part_task",
+                messageID: "msg_task_result",
+                sessionID: h.sessionID,
+                type: "tool",
+                callID: "call_task",
+                tool: "task",
+                state: {
+                    status: "completed",
+                    input: { description: "Investigate parser", prompt: "Check records" },
+                    title: "Investigate parser",
+                    metadata: { sessionId: "child-completed" },
+                    output: '<task id="child-completed" state="completed">\n<task_result>DELIVERED_FIRST</task_result>\n</task>',
+                    time: { start: 1, end: 2 },
+                },
+            },
+        ],
+    } as any)
     h.setHistory(history)
     await h.render()
     const persisted = JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8"))
     assert.equal(persisted.subagentExecutions.length, 1)
     assert.equal(persisted.subagentExecutions[0].report, "DELIVERED_FIRST")
     assert.equal(persisted.subagentExecutions[0].terminationMessageId, "msg_task_result")
-    for (const call of h.client.session.messages.mock.calls) assert.deepEqual(call.arguments[0], { path: { id: h.sessionID } })
+    for (const call of h.client.session.messages.mock.calls)
+        assert.deepEqual(call.arguments[0], { path: { id: h.sessionID } })
 })
 
 test("v2 protected skill context inserts paired records after memo without changing host arguments", async (t) => {
@@ -692,11 +780,24 @@ test("v2 protected skill context inserts paired records after memo without chang
     await seedCommittedMemo(h, { action: "append", textItems: ["Retain the constraint."] })
     const file = getSessionFilePath(h.sessionID)
     const persisted = JSON.parse(await readFile(file, "utf8"))
-    const record = { name: "Report", callId: "call_original", input: { id: "report", force: true }, title: "Report", output: "Use concrete evidence.", metadata: { name: "Report" } }
+    const record = {
+        name: "Report",
+        callId: "call_original",
+        input: { id: "report", force: true },
+        title: "Report",
+        output: "Use concrete evidence.",
+        metadata: { name: "Report" },
+    }
     persisted.protectedSkills = [record]
     await writeFile(file, JSON.stringify(persisted))
-    const v2Harness = await createV2Harness(t, { root: h.root, sessionID: h.sessionID, contextMessages: toV2History(h.history) })
-    const source = [{ id: h.history[0]!.info.id, role: "user", content: [{ type: "text", text: "Continue" }] }]
+    const v2Harness = await createV2Harness(t, {
+        root: h.root,
+        sessionID: h.sessionID,
+        contextMessages: toV2History(h.history),
+    })
+    const source = [
+        { id: h.history[0]!.info.id, role: "user", content: [{ type: "text", text: "Continue" }] },
+    ]
     const original = structuredClone(source)
     const request = { sessionID: h.sessionID, messages: source, options: {} }
     await v2Harness.projectContext(request)
@@ -722,17 +823,40 @@ test("v2 protected skill context excludes loaded-only records and requires a use
     await h.render()
     const file = getSessionFilePath(h.sessionID)
     const persisted = JSON.parse(await readFile(file, "utf8"))
-    const record = { name: "Report", callId: "call_original", input: { id: "report" }, title: "Report", output: "Use concrete evidence.", metadata: {} }
+    const record = {
+        name: "Report",
+        callId: "call_original",
+        input: { id: "report" },
+        title: "Report",
+        output: "Use concrete evidence.",
+        metadata: {},
+    }
     persisted.loadedSkills = [record]
     await writeFile(file, JSON.stringify(persisted))
-    const v2Harness = await createV2Harness(t, { root: h.root, sessionID: h.sessionID, contextMessages: toV2History(h.history) })
-    const request = { sessionID: h.sessionID, messages: [{ role: "user", content: [{ type: "text", text: "Continue" }] }], options: {} }
+    const v2Harness = await createV2Harness(t, {
+        root: h.root,
+        sessionID: h.sessionID,
+        contextMessages: toV2History(h.history),
+    })
+    const request = {
+        sessionID: h.sessionID,
+        messages: [{ role: "user", content: [{ type: "text", text: "Continue" }] }],
+        options: {},
+    }
     await v2Harness.projectContext(request)
     assert.doesNotMatch(JSON.stringify(request.messages), /Use concrete evidence/)
     persisted.protectedSkills = [record]
     await writeFile(file, JSON.stringify(persisted))
-    const restored = await createV2Harness(t, { root: h.root, sessionID: h.sessionID, contextMessages: toV2History(h.history) })
-    const noUser = { sessionID: h.sessionID, messages: [{ role: "assistant", content: [{ type: "text", text: "Thinking" }] }], options: {} }
+    const restored = await createV2Harness(t, {
+        root: h.root,
+        sessionID: h.sessionID,
+        contextMessages: toV2History(h.history),
+    })
+    const noUser = {
+        sessionID: h.sessionID,
+        messages: [{ role: "assistant", content: [{ type: "text", text: "Thinking" }] }],
+        options: {},
+    }
     await restored.projectContext(noUser)
     assert.doesNotMatch(JSON.stringify(noUser.messages), /Use concrete evidence/)
 })
@@ -741,7 +865,9 @@ test("v2 skill reload connects duplicate and force policy without replacing the 
     const h = await createHousekeepingHarness(t)
     await h.render()
     const v2Harness = await createV2Harness(t, {
-        root: h.root, sessionID: h.sessionID, contextMessages: toV2History(h.history),
+        root: h.root,
+        sessionID: h.sessionID,
+        contextMessages: toV2History(h.history),
         skills: [{ id: "report", name: "Report" }],
     })
     const definition = v2Harness.requiredTool("skill")
@@ -751,16 +877,41 @@ test("v2 skill reload connects duplicate and force policy without replacing the 
     assert.equal(definition.execute, v2Harness.hostSkillExecute)
     const input = { id: "report" }
     await v2Harness.guard({ tool: "skill", input })
-    await v2Harness.afterTool({ tool: "skill", input, status: "completed", result: {
-        content: "Report body", metadata: { name: "Report", directory: "/skills/report" },
-    } })
-    await assert.rejects(v2Harness.guard({ tool: "skill", input }), /Skill "Report" is already loaded.*force=true/)
-    assert.equal(JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8")).loadedSkills.length, 1)
+    await v2Harness.afterTool({
+        tool: "skill",
+        input,
+        status: "completed",
+        result: {
+            content: "Report body",
+            metadata: { name: "Report", directory: "/skills/report" },
+        },
+    })
+    await assert.rejects(
+        v2Harness.guard({ tool: "skill", input }),
+        /Skill "Report" is already loaded.*force=true/,
+    )
+    assert.equal(
+        JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8")).loadedSkills.length,
+        1,
+    )
     await v2Harness.guard({ tool: "skill", input: { id: "report", force: true } })
-    assert.deepEqual(JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8")).loadedSkills, [])
-    await v2Harness.afterTool({ tool: "skill", input: { id: "report", force: true }, status: "error", error: new Error("Reload failed") })
-    assert.deepEqual(JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8")).loadedSkills, [])
-    assert.deepEqual(v2Harness.listSkills.mock.calls[0]!.arguments, [{ location: { directory: h.root } }])
+    assert.deepEqual(
+        JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8")).loadedSkills,
+        [],
+    )
+    await v2Harness.afterTool({
+        tool: "skill",
+        input: { id: "report", force: true },
+        status: "error",
+        error: new Error("Reload failed"),
+    })
+    assert.deepEqual(
+        JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8")).loadedSkills,
+        [],
+    )
+    assert.deepEqual(v2Harness.listSkills.mock.calls[0]!.arguments, [
+        { location: { directory: h.root } },
+    ])
     assert.deepEqual(input, { id: "report" })
 })
 
@@ -770,50 +921,93 @@ test("v2 skill reload leaves unknown ids to the host and propagates inventory fa
     await v2Harness.guard({ tool: "skill", input: { id: "missing" } })
     assert.equal(v2Harness.listSkills.mock.callCount(), 1)
     const broken = await createV2Harness(t, {
-        root: h.root, sessionID: h.sessionID, skills: [], skillListError: new Error("Skill inventory unavailable"),
+        root: h.root,
+        sessionID: h.sessionID,
+        skills: [],
+        skillListError: new Error("Skill inventory unavailable"),
     })
-    await assert.rejects(broken.guard({ tool: "skill", input: { id: "report" } }), /Skill inventory unavailable/)
+    await assert.rejects(
+        broken.guard({ tool: "skill", input: { id: "report" } }),
+        /Skill inventory unavailable/,
+    )
 })
 
 test("v2 skill load records host results and retains host arguments for unload", async (t) => {
     const h = await createHousekeepingHarness(t)
     await h.render()
     const v2Harness = await createV2Harness(t, {
-        root: h.root, sessionID: h.sessionID, contextMessages: toV2History(h.history),
+        root: h.root,
+        sessionID: h.sessionID,
+        contextMessages: toV2History(h.history),
     })
     const input = { id: "report" }
     const result = {
         content: "Write the final report with concrete evidence.",
-        output: { directory: "/skills/report", content: "Write the final report with concrete evidence." },
+        output: {
+            directory: "/skills/report",
+            content: "Write the final report with concrete evidence.",
+        },
         metadata: { name: "Report", directory: "/skills/report" },
     }
     const original = structuredClone({ input, result })
     await v2Harness.afterTool({ tool: "skill", input, status: "completed", result })
     const persisted = JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8"))
-    assert.deepEqual(persisted.loadedSkills, [{
-        name: "Report", callId: "call_skill_load", input: { id: "report" },
-        title: "Report", output: result.content, metadata: result.metadata,
-    }])
+    assert.deepEqual(persisted.loadedSkills, [
+        {
+            name: "Report",
+            callId: "call_skill_load",
+            input: { id: "report" },
+            title: "Report",
+            output: result.content,
+            metadata: result.metadata,
+        },
+    ])
     assert.deepEqual({ input, result }, original)
-    assert.equal(await v2Harness.execute("unload_skill", { name: "Report" }), 'Unloaded skill "Report".')
-    assert.deepEqual(JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8")).loadedSkills, [])
+    assert.equal(
+        await v2Harness.execute("unload_skill", { name: "Report" }),
+        'Unloaded skill "Report".',
+    )
+    assert.deepEqual(
+        JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8")).loadedSkills,
+        [],
+    )
 })
 
 test("v2 skill load ignores failed and unrelated events and rejects malformed successful results", async (t) => {
     const h = await createHousekeepingHarness(t)
     await h.render()
     const v2Harness = await createV2Harness(t, {
-        root: h.root, sessionID: h.sessionID, contextMessages: toV2History(h.history),
+        root: h.root,
+        sessionID: h.sessionID,
+        contextMessages: toV2History(h.history),
     })
-    await v2Harness.afterTool({ tool: "skill", input: { id: "report" }, status: "error", error: new Error("Load failed") })
-    await v2Harness.afterTool({ tool: "read", input: {}, status: "completed", result: { content: "Other output" } })
+    await v2Harness.afterTool({
+        tool: "skill",
+        input: { id: "report" },
+        status: "error",
+        error: new Error("Load failed"),
+    })
+    await v2Harness.afterTool({
+        tool: "read",
+        input: {},
+        status: "completed",
+        result: { content: "Other output" },
+    })
     assert.equal(v2Harness.get.mock.callCount(), 0)
     assert.equal(v2Harness.context.mock.callCount(), 0)
-    await assert.rejects(v2Harness.afterTool({
-        tool: "skill", input: { id: "report" }, status: "completed",
-        result: { content: "Body without a skill name", metadata: {} },
-    }), /skill name.*non-empty string/)
-    assert.deepEqual(JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8")).loadedSkills, [])
+    await assert.rejects(
+        v2Harness.afterTool({
+            tool: "skill",
+            input: { id: "report" },
+            status: "completed",
+            result: { content: "Body without a skill name", metadata: {} },
+        }),
+        /skill name.*non-empty string/,
+    )
+    assert.deepEqual(
+        JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8")).loadedSkills,
+        [],
+    )
 })
 
 test("v2 unload_skill connects shared loaded-skill persistence", async (t) => {
@@ -821,13 +1015,20 @@ test("v2 unload_skill connects shared loaded-skill persistence", async (t) => {
     const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     await h.render()
     await createSkillExecuteAfterHandler(h.ctx)(
-        { tool: "skill", sessionID: h.sessionID, callID: "call_load_parser", args: { name: "parser" } },
+        {
+            tool: "skill",
+            sessionID: h.sessionID,
+            callID: "call_load_parser",
+            args: { name: "parser" },
+        },
         { title: "Parser skill", output: "Check empty records.", metadata: {} },
     )
     const before = JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8"))
     assert.equal(before.loadedSkills[0].name, "parser")
     const v2Harness = await createV2Harness(t, {
-        root: h.root, sessionID: h.sessionID, contextMessages: toV2History(h.history),
+        root: h.root,
+        sessionID: h.sessionID,
+        contextMessages: toV2History(h.history),
     })
     const definition = v2Harness.requiredTool("unload_skill")
     assert.equal(definition.options.codemode, false)
@@ -835,12 +1036,18 @@ test("v2 unload_skill connects shared loaded-skill persistence", async (t) => {
     assert.equal(definition.input.properties.name.type, "string")
     assert.equal(definition.input.additionalProperties, false)
     await assert.rejects(v2Harness.execute("unload_skill", { name: "" }), /non-empty string/)
-    assert.equal(await v2Harness.execute("unload_skill", { name: "parser" }), 'Unloaded skill "parser".')
+    assert.equal(
+        await v2Harness.execute("unload_skill", { name: "parser" }),
+        'Unloaded skill "parser".',
+    )
     const after = JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8"))
     assert.deepEqual(after.loadedSkills, [])
     assert.deepEqual(after.protectedSkills, before.protectedSkills)
     await assert.rejects(v2Harness.execute("unload_skill", { name: "parser" }), /not loaded/)
-    assert.deepEqual(JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8")).loadedSkills, [])
+    assert.deepEqual(
+        JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8")).loadedSkills,
+        [],
+    )
 })
 
 test("v2 unload_skill checks v2 permission before session reads", async (t) => {
@@ -848,14 +1055,24 @@ test("v2 unload_skill checks v2 permission before session reads", async (t) => {
     const v2Harness = await createV2Harness(t, { root: h.root, sessionID: h.sessionID })
     v2Harness.requiredTool("unload_skill")
     v2Harness.setAssertError(new Error("Unload permission rejected"))
-    await assert.rejects(v2Harness.execute("unload_skill", { name: "parser" }, {
-        messageID: "msg_unload_denied", callID: "call_unload_denied",
-    }), /Unload permission rejected/)
+    await assert.rejects(
+        v2Harness.execute(
+            "unload_skill",
+            { name: "parser" },
+            {
+                messageID: "msg_unload_denied",
+                callID: "call_unload_denied",
+            },
+        ),
+        /Unload permission rejected/,
+    )
     assert.equal(v2Harness.get.mock.callCount(), 0)
     assert.equal(v2Harness.context.mock.callCount(), 0)
     assert.equal(v2Harness.assertPermission.mock.calls[0]!.arguments[0].action, "unload_skill")
     assert.deepEqual(v2Harness.assertPermission.mock.calls[0]!.arguments[0].source, {
-        type: "tool", messageID: "msg_unload_denied", id: "call_unload_denied",
+        type: "tool",
+        messageID: "msg_unload_denied",
+        id: "call_unload_denied",
     })
 })
 
@@ -874,30 +1091,68 @@ for (const mode of ["message", "range"] as const) {
         assert.equal(definition.options.codemode, false)
         assert.deepEqual([...definition.input.required].sort(), ["content", "topic"])
         const item = definition.input.properties.content.items
-        assert.deepEqual([...item.required].sort(), mode === "message"
-            ? ["messageId", "summary", "topic"] : ["endId", "startId", "summary"])
-        v2Harness.appendToolCall("msg_wiring_enter", "call_wiring_enter", "enter_housekeeping", {}, { status: "running" })
-        await v2Harness.execute("enter_housekeeping", {}, { messageID: "msg_wiring_enter", callID: "call_wiring_enter" })
+        assert.deepEqual(
+            [...item.required].sort(),
+            mode === "message"
+                ? ["messageId", "summary", "topic"]
+                : ["endId", "startId", "summary"],
+        )
+        v2Harness.appendToolCall(
+            "msg_wiring_enter",
+            "call_wiring_enter",
+            "enter_housekeeping",
+            {},
+            { status: "running" },
+        )
+        await v2Harness.execute(
+            "enter_housekeeping",
+            {},
+            { messageID: "msg_wiring_enter", callID: "call_wiring_enter" },
+        )
         const input = {
             topic: "Parser investigation",
-            content: mode === "message"
-                ? [{ messageId: "m0002", topic: "Parser finding", summary: "The parser accepts empty records." }]
-                : [{ startId: "m0001", endId: "m0002", summary: "The parser accepts empty records." }],
+            content:
+                mode === "message"
+                    ? [
+                          {
+                              messageId: "m0002",
+                              topic: "Parser finding",
+                              summary: "The parser accepts empty records.",
+                          },
+                      ]
+                    : [
+                          {
+                              startId: "m0001",
+                              endId: "m0002",
+                              summary: "The parser accepts empty records.",
+                          },
+                      ],
         }
-        v2Harness.appendToolCall("msg_wiring_compress", "call_wiring_compress", "compress", input, { status: "running" })
-        const result = await v2Harness.execute("compress", input, { messageID: "msg_wiring_compress", callID: "call_wiring_compress" })
+        v2Harness.appendToolCall("msg_wiring_compress", "call_wiring_compress", "compress", input, {
+            status: "running",
+        })
+        const result = await v2Harness.execute("compress", input, {
+            messageID: "msg_wiring_compress",
+            callID: "call_wiring_compress",
+        })
         assert.match(result, /Staged/)
         const persisted = JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8"))
         const { entry, staging } = await loadActiveHousekeeping(h.sessionID)
         const blocks = [...(await readStagedBlocks(entry, staging)).values()]
         assert.equal(blocks.length, 1)
-        assert.deepEqual(blocks[0]!.block.effectiveMessageIds, mode === "message"
-            ? ["msg_source_2"] : ["msg_source_1", "msg_source_2"])
+        assert.deepEqual(
+            blocks[0]!.block.effectiveMessageIds,
+            mode === "message" ? ["msg_source_2"] : ["msg_source_1", "msg_source_2"],
+        )
         assert.match(JSON.stringify(blocks[0]!.block), /The parser accepts empty records\./)
         assert.equal(blocks[0]!.block.compressMessageId, "msg_wiring_compress")
         assert.equal(blocks[0]!.block.compressCallId, "call_wiring_compress")
         assert.equal(staging.operations.at(-1)?.callId, "call_wiring_compress")
-        assert.ok(v2Harness.progress.mock.calls.some((call) => typeof call.arguments[0]?.title === "string"))
+        assert.ok(
+            v2Harness.progress.mock.calls.some(
+                (call) => typeof call.arguments[0]?.title === "string",
+            ),
+        )
         assert.equal(Object.keys(persisted.prune.messages.blocksById).length, 0)
     })
 }
@@ -911,15 +1166,28 @@ test("v2 compress checks v2 permission before session reads", async (t) => {
         assertError: new Error("compression denied"),
     })
     v2Harness.requiredTool("compress")
-    await assert.rejects(v2Harness.execute("compress", {}, {
-        messageID: "msg_compress_denied", callID: "call_compress_denied",
-    }), /compression denied/)
+    await assert.rejects(
+        v2Harness.execute(
+            "compress",
+            {},
+            {
+                messageID: "msg_compress_denied",
+                callID: "call_compress_denied",
+            },
+        ),
+        /compression denied/,
+    )
     assert.equal(v2Harness.context.mock.callCount(), 0)
     assert.equal(v2Harness.get.mock.callCount(), 0)
-    assert.deepEqual(v2Harness.assertPermission.mock.calls[0]?.arguments, [{
-        sessionID: h.sessionID, agent: "assistant", action: "compress", resources: ["*"],
-        source: { type: "tool", messageID: "msg_compress_denied", id: "call_compress_denied" },
-    }])
+    assert.deepEqual(v2Harness.assertPermission.mock.calls[0]?.arguments, [
+        {
+            sessionID: h.sessionID,
+            agent: "assistant",
+            action: "compress",
+            resources: ["*"],
+            source: { type: "tool", messageID: "msg_compress_denied", id: "call_compress_denied" },
+        },
+    ])
 })
 
 async function seedCommittedMemo(
@@ -1069,15 +1337,33 @@ async function seedVersionedSummaryFixture(
 
 test("v2 message references allocate only selected sources and annotate split tool results", async (t) => {
     const sessionID = `ses_refs_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(`ses_fixture_${randomUUID()}`) })
+    const h = await createHousekeepingHarness(t, {
+        messages: v2FixtureMessages(`ses_fixture_${randomUUID()}`),
+    })
     const v2Harness = await createV2Harness(t, {
-        root: h.root, sessionID,
+        root: h.root,
+        sessionID,
         contextMessages: toV2History(v2FixtureMessages(sessionID)),
     })
     const source = [
         { id: "msg_source_3", role: "user", content: [{ type: "text", text: "Selected user" }] },
-        { id: "msg_source_4", role: "assistant", content: [{ type: "tool-call", id: "call_refs", name: "read", input: { path: "file" } }] },
-        { role: "tool", content: [{ type: "tool-result", id: "call_refs", result: { type: "text", value: "Read output" } }] },
+        {
+            id: "msg_source_4",
+            role: "assistant",
+            content: [
+                { type: "tool-call", id: "call_refs", name: "read", input: { path: "file" } },
+            ],
+        },
+        {
+            role: "tool",
+            content: [
+                {
+                    type: "tool-result",
+                    id: "call_refs",
+                    result: { type: "text", value: "Read output" },
+                },
+            ],
+        },
     ]
     const before = structuredClone(source)
     const request = { sessionID, messages: source, options: {} }
@@ -1107,15 +1393,33 @@ for (const compressMode of ["message", "range"] as const) {
             contextMessages: toV2History(v2FixtureMessages(sessionID)),
         })
         const source = [
-            { id: "msg_source_3", role: "user", content: [{ type: "text", text: "Selected user" }] },
-            { id: "msg_source_4", role: "assistant", content: [{ type: "tool-call", id: "call_priority", name: "read", input: {} }] },
-            { role: "tool", content: [{ type: "tool-result", id: "call_priority", result: { type: "text", value: "Read output" } }] },
+            {
+                id: "msg_source_3",
+                role: "user",
+                content: [{ type: "text", text: "Selected user" }],
+            },
+            {
+                id: "msg_source_4",
+                role: "assistant",
+                content: [{ type: "tool-call", id: "call_priority", name: "read", input: {} }],
+            },
+            {
+                role: "tool",
+                content: [
+                    {
+                        type: "tool-result",
+                        id: "call_priority",
+                        result: { type: "text", value: "Read output" },
+                    },
+                ],
+            },
         ]
         const before = structuredClone(source)
         const request = { sessionID, messages: source, options: {} }
         await v2Harness.projectContext(request)
         for (const index of [0, 2]) {
-            if (compressMode === "message") assert.match(JSON.stringify(request.messages[index]), /priority=\\"low\\"/)
+            if (compressMode === "message")
+                assert.match(JSON.stringify(request.messages[index]), /priority=\\"low\\"/)
             else assert.doesNotMatch(JSON.stringify(request.messages[index]), /priority=/)
         }
         assert.deepEqual(source, before)
@@ -1125,31 +1429,71 @@ for (const compressMode of ["message", "range"] as const) {
 for (const limit of [1000, 2000, undefined]) {
     test(`v2 model context limit connects percentage nudge policy for ${limit ?? "missing model"}`, async (t) => {
         const sessionID = `ses_model_limit_${randomUUID()}`
-        const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(`ses_fixture_${randomUUID()}`) })
+        const h = await createHousekeepingHarness(t, {
+            messages: v2FixtureMessages(`ses_fixture_${randomUUID()}`),
+        })
         const directory = join(h.root, ".opencode", "dcp-prompts", "overrides")
         await mkdir(directory, { recursive: true })
-        await writeFile(join(directory, "context-limit-nudge.md"), "Close the parser work before continuing.")
+        await writeFile(
+            join(directory, "context-limit-nudge.md"),
+            "Close the parser work before continuing.",
+        )
         const history = toV2History(v2FixtureMessages(sessionID))
         history.find((message) => message.id === "msg_source_2")!.tokens = {
-            input: 500, output: 100, reasoning: 0, cache: { read: 0, write: 0 },
+            input: 500,
+            output: 100,
+            reasoning: 0,
+            cache: { read: 0, write: 0 },
         }
         const v2Harness = await createV2Harness(t, {
-            root: h.root, sessionID, contextMessages: history, customPrompts: true,
-            nudgeForce: "strong", maxContextLimit: "50%",
+            root: h.root,
+            sessionID,
+            contextMessages: history,
+            customPrompts: true,
+            nudgeForce: "strong",
+            maxContextLimit: "50%",
             models: [
                 { id: "test", providerID: "other", limit: { context: 100 } },
-                ...(limit === undefined ? [] : [{ id: "test", providerID: "test", limit: { context: limit } }]),
+                ...(limit === undefined
+                    ? []
+                    : [{ id: "test", providerID: "test", limit: { context: limit } }]),
             ],
         })
-        const request = { sessionID, messages: [
-            { id: "msg_source_1", role: "user", content: [{ type: "text", text: "First user" }] },
-            { id: "msg_source_2", role: "assistant", content: [{ type: "text", text: "Assistant reply" }] },
-            { id: "msg_source_3", role: "user", content: [{ type: "text", text: "Next user" }] },
-        ], options: {} }
+        const request = {
+            sessionID,
+            messages: [
+                {
+                    id: "msg_source_1",
+                    role: "user",
+                    content: [{ type: "text", text: "First user" }],
+                },
+                {
+                    id: "msg_source_2",
+                    role: "assistant",
+                    content: [{ type: "text", text: "Assistant reply" }],
+                },
+                {
+                    id: "msg_source_3",
+                    role: "user",
+                    content: [{ type: "text", text: "Next user" }],
+                },
+            ],
+            options: {},
+        }
         await v2Harness.projectContext(request)
-        if (limit === 1000) assert.match(JSON.stringify(request.messages), /Close the parser work before continuing/)
-        else assert.doesNotMatch(JSON.stringify(request.messages), /Close the parser work before continuing/)
-        assert.deepEqual(v2Harness.host.model.list.mock.calls[0]?.arguments, [{ location: { directory: h.root } }])
+        if (limit === 1000)
+            assert.match(
+                JSON.stringify(request.messages),
+                /Close the parser work before continuing/,
+            )
+        else
+            assert.doesNotMatch(
+                JSON.stringify(request.messages),
+                /Close the parser work before continuing/,
+            )
+        assert.deepEqual(v2Harness.host.model.list.mock.calls[0]?.arguments, [
+            { location: { directory: h.root } },
+        ])
     })
 }
 
@@ -1161,9 +1505,14 @@ for (const variant of ["strong", "soft", "manual", "denied"] as const) {
         })
         const overrideDirectory = join(h.root, ".opencode", "dcp-prompts", "overrides")
         await mkdir(overrideDirectory, { recursive: true })
-        await writeFile(join(overrideDirectory, "turn-nudge.md"), "Remember the closed parser work.")
+        await writeFile(
+            join(overrideDirectory, "turn-nudge.md"),
+            "Remember the closed parser work.",
+        )
         const v2Harness = await createV2Harness(t, {
-            root: h.root, sessionID, customPrompts: true,
+            root: h.root,
+            sessionID,
+            customPrompts: true,
             nudgeForce: variant === "soft" ? "soft" : "strong",
             manualModeEnabled: variant === "manual",
             compressPermission: variant === "denied" ? "deny" : "allow",
@@ -1171,8 +1520,21 @@ for (const variant of ["strong", "soft", "manual", "denied"] as const) {
         })
         const source = [
             { id: "msg_source_1", role: "user", content: [{ type: "text", text: "First user" }] },
-            { id: "msg_source_2", role: "assistant", content: [{ type: "tool-call", id: "call_nudge", name: "read", input: {} }] },
-            { role: "tool", content: [{ type: "tool-result", id: "call_nudge", result: { type: "text", value: "Read output" } }] },
+            {
+                id: "msg_source_2",
+                role: "assistant",
+                content: [{ type: "tool-call", id: "call_nudge", name: "read", input: {} }],
+            },
+            {
+                role: "tool",
+                content: [
+                    {
+                        type: "tool-result",
+                        id: "call_nudge",
+                        result: { type: "text", value: "Read output" },
+                    },
+                ],
+            },
             { id: "msg_source_3", role: "user", content: [{ type: "text", text: "Next user" }] },
         ]
         const before = structuredClone(source)
@@ -1180,16 +1542,28 @@ for (const variant of ["strong", "soft", "manual", "denied"] as const) {
         await v2Harness.projectContext(request)
         const target = variant === "soft" ? 1 : 3
         if (variant === "strong" || variant === "soft") {
-            assert.match(JSON.stringify(request.messages[target]), /Remember the closed parser work\./)
-            assert.equal(JSON.stringify(request.messages).match(/Remember the closed parser work\./g)?.length, 1)
-        } else assert.doesNotMatch(JSON.stringify(request.messages), /Remember the closed parser work/)
+            assert.match(
+                JSON.stringify(request.messages[target]),
+                /Remember the closed parser work\./,
+            )
+            assert.equal(
+                JSON.stringify(request.messages).match(/Remember the closed parser work\./g)
+                    ?.length,
+                1,
+            )
+        } else
+            assert.doesNotMatch(JSON.stringify(request.messages), /Remember the closed parser work/)
         const assistant = request.messages[1]
-        assert.deepEqual(assistant.content.find((part) => part.type === "tool-call"), before[1].content[0])
+        assert.deepEqual(
+            assistant.content.find((part) => part.type === "tool-call"),
+            before[1].content[0],
+        )
         assert.deepEqual(source, before)
         const replay = { sessionID, messages: structuredClone(request.messages), options: {} }
         await v2Harness.projectContext(replay)
         assert.equal(
-            JSON.stringify(replay.messages).match(/Remember the closed parser work\./g)?.length ?? 0,
+            JSON.stringify(replay.messages).match(/Remember the closed parser work\./g)?.length ??
+                0,
             variant === "strong" || variant === "soft" ? 1 : 0,
         )
     })
@@ -1198,15 +1572,24 @@ for (const variant of ["strong", "soft", "manual", "denied"] as const) {
 test("v2 message references suppress annotation for denied compression and active housekeeping", async (t) => {
     const sessionID = `ses_refs_suppressed_${randomUUID()}`
     const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
-    const source = [{ id: "msg_source_1", role: "user", content: [{ type: "text", text: "Keep user" }] }]
+    const source = [
+        { id: "msg_source_1", role: "user", content: [{ type: "text", text: "Keep user" }] },
+    ]
     const denied = await createV2Harness(t, {
-        root: h.root, sessionID, compressPermission: "deny", contextMessages: toV2History(h.history),
+        root: h.root,
+        sessionID,
+        compressPermission: "deny",
+        contextMessages: toV2History(h.history),
     })
     const request = { sessionID, messages: structuredClone(source), options: {} }
     await denied.projectContext(request)
     assert.deepEqual(request.messages, source)
     await h.enter()
-    const active = await createV2Harness(t, { root: h.root, sessionID, contextMessages: toV2History(h.history) })
+    const active = await createV2Harness(t, {
+        root: h.root,
+        sessionID,
+        contextMessages: toV2History(h.history),
+    })
     const activeRequest = { sessionID, messages: structuredClone(source), options: {} }
     await active.projectContext(activeRequest)
     assert.deepEqual(activeRequest.messages, source)
@@ -1222,22 +1605,57 @@ test("v2 block projection replaces committed coverage and keeps split tool resul
     })
     const v2Harness = await createV2Harness(t, { root: h.root, sessionID, contextMessages })
     const source = [
-        { id: "msg_source_1", role: "user", content: [{ type: "text", text: "Original user text" }] },
-        { id: "msg_source_2", role: "assistant", content: [
-            { type: "text", text: "Original assistant text" },
-            { type: "tool-call", id: "call_covered", name: "read", input: {} },
-        ] },
-        { role: "tool", content: [{ type: "tool-result", id: "call_covered", result: { type: "text", value: "Covered output" } }] },
+        {
+            id: "msg_source_1",
+            role: "user",
+            content: [{ type: "text", text: "Original user text" }],
+        },
+        {
+            id: "msg_source_2",
+            role: "assistant",
+            content: [
+                { type: "text", text: "Original assistant text" },
+                { type: "tool-call", id: "call_covered", name: "read", input: {} },
+            ],
+        },
+        {
+            role: "tool",
+            content: [
+                {
+                    type: "tool-result",
+                    id: "call_covered",
+                    result: { type: "text", value: "Covered output" },
+                },
+            ],
+        },
         { id: "msg_source_3", role: "user", content: [{ type: "text", text: "Keep this user" }] },
-        { id: "msg_source_4", role: "assistant", content: [{ type: "tool-call", id: "call_kept", name: "read", input: {} }] },
-        { role: "tool", content: [{ type: "tool-result", id: "call_kept", result: { type: "text", value: "Keep output" } }] },
+        {
+            id: "msg_source_4",
+            role: "assistant",
+            content: [{ type: "tool-call", id: "call_kept", name: "read", input: {} }],
+        },
+        {
+            role: "tool",
+            content: [
+                {
+                    type: "tool-result",
+                    id: "call_kept",
+                    result: { type: "text", value: "Keep output" },
+                },
+            ],
+        },
     ]
     const before = structuredClone(source)
     const request = { sessionID, messages: source, options: {} }
     await v2Harness.projectContext(request)
     assert.equal(request.messages.length, 5)
     assert.equal(request.messages[0].role, "user")
-    assert.deepEqual(request.messages[0].content, [{ type: "text", text: wrapCompressedSummary(1, "Selected committed findings.", "m0001-m0002") }])
+    assert.deepEqual(request.messages[0].content, [
+        {
+            type: "text",
+            text: wrapCompressedSummary(1, "Selected committed findings.", "m0001-m0002"),
+        },
+    ])
     assert.equal(request.messages[1].id, "msg_dcp_memo")
     assert.match(JSON.stringify(request.messages[1]), /Keep the final constraint/)
     assert.match(JSON.stringify(request.messages[2]), /Keep this user/)
@@ -1252,7 +1670,8 @@ test("v2 block projection keeps draft rewrites private and requires a selected a
     const sessionID = `ses_projection_draft_${randomUUID()}`
     const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const contextMessages = await seedVersionedSummaryFixture(h, {
-        original: "Committed summary.", stagedRewrite: "Private draft summary.",
+        original: "Committed summary.",
+        stagedRewrite: "Private draft summary.",
     })
     const v2Harness = await createV2Harness(t, { root: h.root, sessionID, contextMessages })
     const source = [
@@ -1686,10 +2105,7 @@ test("enabled v2 setup registers a directly usable read_memo with v2 identity an
     assert.equal(definition.input?.type, "object")
     assert.equal(definition.options?.codemode, false)
 
-    const result = await v2Harness.readMemo(
-        {},
-        { messageID: "msg_read_1", callID: "call_read_1" },
-    )
+    const result = await v2Harness.readMemo({}, { messageID: "msg_read_1", callID: "call_read_1" })
     assert.equal(typeof result.content, "string")
     assert.equal(result.content, "# Plan\nKeep parser boundary.\n## Nested\nUse documented API.")
 
@@ -1811,10 +2227,7 @@ for (const status of ["completed", "running", "failed"] as const) {
         v2Harness.setContext(status === "completed" ? [compaction] : [...baseHistory, compaction])
         const result = await v2Harness.readMemo()
         assert.equal(result.content, "Committed memo.\nStaged memo.")
-        assert.equal(
-            await persistedBlockVersion(h.sessionID),
-            status === "completed" ? 0 : 1,
-        )
+        assert.equal(await persistedBlockVersion(h.sessionID), status === "completed" ? 0 : 1)
     })
 }
 
@@ -1928,12 +2341,7 @@ test("v2 setup registers housekeeping definitions with v2 schemas and codemode d
         contextMessages: toV2History(h.history),
     })
 
-    for (const name of [
-        "enter_housekeeping",
-        "edit_memo",
-        "read_memo",
-        "leave_housekeeping",
-    ]) {
+    for (const name of ["enter_housekeeping", "edit_memo", "read_memo", "leave_housekeeping"]) {
         const definition = v2Harness.requiredTool(name)
         assert.equal(definition.input?.type, "object", `${name} input must be a JSON object schema`)
         assert.equal(definition.options?.codemode, false, `${name} must be directly executable`)
@@ -2037,10 +2445,7 @@ test("v2 entry seeds todos, returns guidance, repeats the same call and rejects 
     )
 
     const memo = await v2Harness.readMemo()
-    assert.equal(
-        memo.content,
-        '# Todo status\n[{"content":"Entry todo","status":"in_progress"}]',
-    )
+    assert.equal(memo.content, '# Todo status\n[{"content":"Entry todo","status":"in_progress"}]')
     assert.deepEqual(v2Harness.assertPermission.mock.calls.at(-1)?.arguments[0], {
         sessionID: h.sessionID,
         agent: "assistant",
@@ -2313,10 +2718,16 @@ test("v2 entry, edit, read, forced leave and retries preserve one published memo
         edit,
     )
     assert.match(editResult, /Memo edited/)
-    v2Harness.appendToolCall(edit.messageID, edit.callID, "edit_memo", {
-        action: "append",
-        textItems: ["Staged memo."],
-    }, { text: editResult, created: 20 })
+    v2Harness.appendToolCall(
+        edit.messageID,
+        edit.callID,
+        "edit_memo",
+        {
+            action: "append",
+            textItems: ["Staged memo."],
+        },
+        { text: editResult, created: 20 },
+    )
     assert.equal((await v2Harness.readMemo()).content, "Staged memo.\n# Todo status")
 
     assert.equal(
@@ -2329,35 +2740,37 @@ test("v2 entry, edit, read, forced leave and retries preserve one published memo
     )
     assert.equal((await v2Harness.readMemo()).content, "Staged memo.\n# Todo status")
     await assert.rejects(
-        v2Harness.execute("leave_housekeeping", {}, {
-            messageID: "msg_native_flow_leave_unforced",
-            callID: "call_native_flow_leave_unforced",
-        }),
+        v2Harness.execute(
+            "leave_housekeeping",
+            {},
+            {
+                messageID: "msg_native_flow_leave_unforced",
+                callID: "call_native_flow_leave_unforced",
+            },
+        ),
         /finish the compression plan/i,
     )
 
     const receipt = await v2Harness.execute("leave_housekeeping", { force: true }, leave)
     assert.match(receipt, /Housekeeping complete/)
     assert.match(receipt, /memo updated/)
-    v2Harness.appendToolCall(leave.messageID, leave.callID, "leave_housekeeping", { force: true }, {
-        text: receipt,
-        created: 30,
-    })
-    assert.equal(
-        await v2Harness.execute("leave_housekeeping", {}, leave),
-        receipt,
+    v2Harness.appendToolCall(
+        leave.messageID,
+        leave.callID,
+        "leave_housekeeping",
+        { force: true },
+        {
+            text: receipt,
+            created: 30,
+        },
     )
+    assert.equal(await v2Harness.execute("leave_housekeeping", {}, leave), receipt)
     assert.equal((await v2Harness.readMemo()).content, "Staged memo.\n# Todo status")
 
     const permissionActions = v2Harness.assertPermission.mock.calls.map(
         (call) => (call.arguments[0] as { action: string }).action,
     )
-    for (const action of [
-        "enter_housekeeping",
-        "edit_memo",
-        "read_memo",
-        "leave_housekeeping",
-    ])
+    for (const action of ["enter_housekeeping", "edit_memo", "read_memo", "leave_housekeeping"])
         assert.ok(permissionActions.includes(action), `missing permission assertion for ${action}`)
 })
 
@@ -2406,10 +2819,16 @@ test("v2 invalid memo edits fail without publication", async (t) => {
         { force: true },
         { messageID: "msg_native_invalid_leave", callID: "call_native_invalid_leave" },
     )
-    v2Harness.appendToolCall("msg_native_invalid_leave", "call_native_invalid_leave", "leave_housekeeping", { force: true }, {
-        text: receipt,
-        created: 20,
-    })
+    v2Harness.appendToolCall(
+        "msg_native_invalid_leave",
+        "call_native_invalid_leave",
+        "leave_housekeeping",
+        { force: true },
+        {
+            text: receipt,
+            created: 20,
+        },
+    )
     assert.equal((await v2Harness.readMemo()).content, "# Todo status")
 })
 
@@ -2447,8 +2866,14 @@ test("v2 entry history failure rejects before state changes and retries cleanly"
 test("v2 edit history failure keeps the memo unchanged and retries without a stale success", async (t) => {
     const sessionID = `ses_native_edit_history_failure_${randomUUID()}`
     const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
-    const entry = { messageID: "msg_native_edit_failure_entry", callID: "call_native_edit_failure_entry" }
-    const edit = { messageID: "msg_native_edit_failure_edit", callID: "call_native_edit_failure_edit" }
+    const entry = {
+        messageID: "msg_native_edit_failure_entry",
+        callID: "call_native_edit_failure_entry",
+    }
+    const edit = {
+        messageID: "msg_native_edit_failure_edit",
+        callID: "call_native_edit_failure_edit",
+    }
     const contextMessages = toV2History(h.history)
     contextMessages.push(
         v2ToolCallMessage(
@@ -2469,28 +2894,51 @@ test("v2 edit history failure keeps the memo unchanged and retries without a sta
 
     v2Harness.setContextError(new Error("v2 history read failed"))
     await assert.rejects(
-        v2Harness.execute("edit_memo", { action: "append", textItems: ["Should not publish."] }, edit),
+        v2Harness.execute(
+            "edit_memo",
+            { action: "append", textItems: ["Should not publish."] },
+            edit,
+        ),
         /v2 history read failed/i,
     )
     v2Harness.setContextError(undefined)
     assert.equal((await v2Harness.readMemo()).content, "# Todo status")
     assert.match(
-        await v2Harness.execute("edit_memo", { action: "append", textItems: ["Published once."] }, edit),
+        await v2Harness.execute(
+            "edit_memo",
+            { action: "append", textItems: ["Published once."] },
+            edit,
+        ),
         /Memo edited/,
     )
-    v2Harness.appendToolCall(edit.messageID, edit.callID, "edit_memo", {
-        action: "append",
-        textItems: ["Published once."],
-    }, { text: "Memo edited.", created: 20 })
+    v2Harness.appendToolCall(
+        edit.messageID,
+        edit.callID,
+        "edit_memo",
+        {
+            action: "append",
+            textItems: ["Published once."],
+        },
+        { text: "Memo edited.", created: 20 },
+    )
     assert.equal((await v2Harness.readMemo()).content, "Published once.\n# Todo status")
 })
 
 test("v2 leave metadata failure keeps the draft staged and retries without a stale success", async (t) => {
     const sessionID = `ses_native_leave_metadata_failure_${randomUUID()}`
     const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
-    const entry = { messageID: "msg_native_leave_failure_entry", callID: "call_native_leave_failure_entry" }
-    const edit = { messageID: "msg_native_leave_failure_edit", callID: "call_native_leave_failure_edit" }
-    const leave = { messageID: "msg_native_leave_failure_leave", callID: "call_native_leave_failure_leave" }
+    const entry = {
+        messageID: "msg_native_leave_failure_entry",
+        callID: "call_native_leave_failure_entry",
+    }
+    const edit = {
+        messageID: "msg_native_leave_failure_edit",
+        callID: "call_native_leave_failure_edit",
+    }
+    const leave = {
+        messageID: "msg_native_leave_failure_leave",
+        callID: "call_native_leave_failure_leave",
+    }
     const contextMessages = toV2History(h.history)
     contextMessages.push(
         v2ToolCallMessage(
@@ -2509,10 +2957,16 @@ test("v2 leave metadata failure keeps the draft staged and retries without a sta
     })
     await v2Harness.execute("enter_housekeeping", {}, entry)
     await v2Harness.execute("edit_memo", { action: "append", textItems: ["Staged memo."] }, edit)
-    v2Harness.appendToolCall(edit.messageID, edit.callID, "edit_memo", {
-        action: "append",
-        textItems: ["Staged memo."],
-    }, { text: "Memo edited.", created: 20 })
+    v2Harness.appendToolCall(
+        edit.messageID,
+        edit.callID,
+        "edit_memo",
+        {
+            action: "append",
+            textItems: ["Staged memo."],
+        },
+        { text: "Memo edited.", created: 20 },
+    )
 
     v2Harness.setGetError(new Error("v2 session metadata read failed"))
     await assert.rejects(
@@ -2550,10 +3004,16 @@ test("v2 restart restores the staged draft, keeps the guard active and commits a
     })
     await first.execute("enter_housekeeping", {}, entry)
     await first.execute("edit_memo", { action: "append", textItems: ["Restart memo."] }, edit)
-    first.appendToolCall(edit.messageID, edit.callID, "edit_memo", {
-        action: "append",
-        textItems: ["Restart memo."],
-    }, { text: "Memo edited.", created: 20 })
+    first.appendToolCall(
+        edit.messageID,
+        edit.callID,
+        "edit_memo",
+        {
+            action: "append",
+            textItems: ["Restart memo."],
+        },
+        { text: "Memo edited.", created: 20 },
+    )
     assert.equal((await first.readMemo()).content, "Restart memo.\n# Todo status")
 
     const second = await createV2Harness(t, {
@@ -2566,10 +3026,16 @@ test("v2 restart restores the staged draft, keeps the guard active and commits a
 
     const receipt = await second.execute("leave_housekeeping", { force: true }, leave)
     assert.match(receipt, /Housekeeping complete/)
-    second.appendToolCall(leave.messageID, leave.callID, "leave_housekeeping", { force: true }, {
-        text: receipt,
-        created: 30,
-    })
+    second.appendToolCall(
+        leave.messageID,
+        leave.callID,
+        "leave_housekeeping",
+        { force: true },
+        {
+            text: receipt,
+            created: 30,
+        },
+    )
 
     const third = await createV2Harness(t, {
         root: h.root,
@@ -2589,12 +3055,30 @@ test("v2 concurrent sessions keep their transactions and memos isolated", async 
     const secondHarness = await createHousekeepingHarness(t, {
         messages: v2FixtureMessages(secondSessionID),
     })
-    const firstEntry = { messageID: "msg_native_isolated_first_entry", callID: "call_native_isolated_first_entry" }
-    const secondEntry = { messageID: "msg_native_isolated_second_entry", callID: "call_native_isolated_second_entry" }
-    const firstEdit = { messageID: "msg_native_isolated_first_edit", callID: "call_native_isolated_first_edit" }
-    const secondEdit = { messageID: "msg_native_isolated_second_edit", callID: "call_native_isolated_second_edit" }
-    const firstLeave = { messageID: "msg_native_isolated_first_leave", callID: "call_native_isolated_first_leave" }
-    const secondLeave = { messageID: "msg_native_isolated_second_leave", callID: "call_native_isolated_second_leave" }
+    const firstEntry = {
+        messageID: "msg_native_isolated_first_entry",
+        callID: "call_native_isolated_first_entry",
+    }
+    const secondEntry = {
+        messageID: "msg_native_isolated_second_entry",
+        callID: "call_native_isolated_second_entry",
+    }
+    const firstEdit = {
+        messageID: "msg_native_isolated_first_edit",
+        callID: "call_native_isolated_first_edit",
+    }
+    const secondEdit = {
+        messageID: "msg_native_isolated_second_edit",
+        callID: "call_native_isolated_second_edit",
+    }
+    const firstLeave = {
+        messageID: "msg_native_isolated_first_leave",
+        callID: "call_native_isolated_first_leave",
+    }
+    const secondLeave = {
+        messageID: "msg_native_isolated_second_leave",
+        callID: "call_native_isolated_second_leave",
+    }
     const firstContext = toV2History(firstHarness.history)
     firstContext.push(
         v2ToolCallMessage(
@@ -2626,8 +3110,16 @@ test("v2 concurrent sessions keep their transactions and memos isolated", async 
     v2Harness.setSessionInfoFor(firstHarness.sessionID, { id: firstHarness.sessionID })
     v2Harness.setSessionInfoFor(secondHarness.sessionID, { id: secondHarness.sessionID })
 
-    await v2Harness.execute("enter_housekeeping", {}, { ...firstEntry, sessionID: firstHarness.sessionID })
-    await v2Harness.execute("enter_housekeeping", {}, { ...secondEntry, sessionID: secondHarness.sessionID })
+    await v2Harness.execute(
+        "enter_housekeeping",
+        {},
+        { ...firstEntry, sessionID: firstHarness.sessionID },
+    )
+    await v2Harness.execute(
+        "enter_housekeeping",
+        {},
+        { ...secondEntry, sessionID: secondHarness.sessionID },
+    )
     await v2Harness.execute(
         "edit_memo",
         { action: "append", textItems: ["First session memo."] },
@@ -2638,14 +3130,26 @@ test("v2 concurrent sessions keep their transactions and memos isolated", async 
         { action: "append", textItems: ["Second session memo."] },
         { ...secondEdit, sessionID: secondHarness.sessionID },
     )
-    v2Harness.appendToolCall(firstEdit.messageID, firstEdit.callID, "edit_memo", {
-        action: "append",
-        textItems: ["First session memo."],
-    }, { text: "Memo edited.", sessionID: firstHarness.sessionID, created: 20 })
-    v2Harness.appendToolCall(secondEdit.messageID, secondEdit.callID, "edit_memo", {
-        action: "append",
-        textItems: ["Second session memo."],
-    }, { text: "Memo edited.", sessionID: secondHarness.sessionID, created: 20 })
+    v2Harness.appendToolCall(
+        firstEdit.messageID,
+        firstEdit.callID,
+        "edit_memo",
+        {
+            action: "append",
+            textItems: ["First session memo."],
+        },
+        { text: "Memo edited.", sessionID: firstHarness.sessionID, created: 20 },
+    )
+    v2Harness.appendToolCall(
+        secondEdit.messageID,
+        secondEdit.callID,
+        "edit_memo",
+        {
+            action: "append",
+            textItems: ["Second session memo."],
+        },
+        { text: "Memo edited.", sessionID: secondHarness.sessionID, created: 20 },
+    )
 
     assert.equal(
         (await v2Harness.readMemo({}, { sessionID: firstHarness.sessionID })).content,
@@ -2674,16 +3178,28 @@ test("v2 concurrent sessions keep their transactions and memos isolated", async 
         { force: true },
         { ...secondLeave, sessionID: secondHarness.sessionID },
     )
-    v2Harness.appendToolCall(firstLeave.messageID, firstLeave.callID, "leave_housekeeping", { force: true }, {
-        text: "First receipt.",
-        sessionID: firstHarness.sessionID,
-        created: 30,
-    })
-    v2Harness.appendToolCall(secondLeave.messageID, secondLeave.callID, "leave_housekeeping", { force: true }, {
-        text: "Second receipt.",
-        sessionID: secondHarness.sessionID,
-        created: 30,
-    })
+    v2Harness.appendToolCall(
+        firstLeave.messageID,
+        firstLeave.callID,
+        "leave_housekeeping",
+        { force: true },
+        {
+            text: "First receipt.",
+            sessionID: firstHarness.sessionID,
+            created: 30,
+        },
+    )
+    v2Harness.appendToolCall(
+        secondLeave.messageID,
+        secondLeave.callID,
+        "leave_housekeeping",
+        { force: true },
+        {
+            text: "Second receipt.",
+            sessionID: secondHarness.sessionID,
+            created: 30,
+        },
+    )
 
     assert.equal(
         (await v2Harness.readMemo({}, { sessionID: firstHarness.sessionID })).content,
@@ -2753,12 +3269,7 @@ test("v2 DCP compression deny omits every housekeeping tool while keeping the gu
         compressPermission: "deny",
     })
 
-    for (const name of [
-        "enter_housekeeping",
-        "edit_memo",
-        "read_memo",
-        "leave_housekeeping",
-    ])
+    for (const name of ["enter_housekeeping", "edit_memo", "read_memo", "leave_housekeeping"])
         assert.equal(v2Harness.tool(name), undefined, `${name} must be omitted`)
     assert.ok(v2Harness.toolHook.mock.callCount() > 0, "the guard must remain registered")
     await v2Harness.guard({ tool: "read", input: { filePath: "example.ts" } })
@@ -2887,10 +3398,16 @@ test("v2 guard permits ordinary host and MCP tools outside housekeeping and bloc
         /housekeeping/i,
     )
     const receipt = await v2Harness.execute("leave_housekeeping", { force: true }, leave)
-    v2Harness.appendToolCall(leave.messageID, leave.callID, "leave_housekeeping", { force: true }, {
-        text: receipt,
-        created: 20,
-    })
+    v2Harness.appendToolCall(
+        leave.messageID,
+        leave.callID,
+        "leave_housekeeping",
+        { force: true },
+        {
+            text: receipt,
+            created: 20,
+        },
+    )
     await v2Harness.guard({ tool: "read", input: { filePath: "example.ts" } })
 
     const subagentSessionID = `ses_native_guard_subagent_${randomUUID()}`
@@ -2911,7 +3428,10 @@ test("v2 guard permits ordinary host and MCP tools outside housekeeping and bloc
 test("v2 guard honors exact allowed tool names and the functions prefix policy", async (t) => {
     const sessionID = `ses_native_guard_allowlist_${randomUUID()}`
     const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
-    const entry = { messageID: "msg_native_guard_allow_entry", callID: "call_native_guard_allow_entry" }
+    const entry = {
+        messageID: "msg_native_guard_allow_entry",
+        callID: "call_native_guard_allow_entry",
+    }
     const contextMessages = toV2History(h.history)
     contextMessages.push(
         v2ToolCallMessage(
@@ -2948,7 +3468,10 @@ test("v2 guard honors exact allowed tool names and the functions prefix policy",
 test("v2 guard rejects parallel entry and leave next to siblings outside and nested inside housekeeping", async (t) => {
     const sessionID = `ses_native_guard_parallel_${randomUUID()}`
     const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
-    const entry = { messageID: "msg_native_guard_parallel_entry", callID: "call_native_guard_parallel_entry" }
+    const entry = {
+        messageID: "msg_native_guard_parallel_entry",
+        callID: "call_native_guard_parallel_entry",
+    }
     const contextMessages = toV2History(h.history)
     contextMessages.push(
         v2ToolCallMessage(
@@ -3003,7 +3526,10 @@ test("v2 guard rejects parallel entry and leave next to siblings outside and nes
                         recipient_name: "multi_tool_use.parallel",
                         parameters: {
                             tool_uses: [
-                                { recipient_name: "leave_housekeeping", parameters: { force: true } },
+                                {
+                                    recipient_name: "leave_housekeeping",
+                                    parameters: { force: true },
+                                },
                                 { recipient_name: "read", parameters: { filePath: "example.ts" } },
                             ],
                         },
@@ -3016,16 +3542,25 @@ test("v2 guard rejects parallel entry and leave next to siblings outside and nes
     await v2Harness.execute(
         "leave_housekeeping",
         { force: true },
-        { messageID: "msg_native_guard_parallel_leave", callID: "call_native_guard_parallel_leave" },
+        {
+            messageID: "msg_native_guard_parallel_leave",
+            callID: "call_native_guard_parallel_leave",
+        },
     )
 })
 
 test("v2 completed transcript projection keeps ordinary work and receipts without interior memo text", async (t) => {
     const sessionID = `ses_native_projection_${randomUUID()}`
     const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
-    const entry = { messageID: "msg_native_projection_entry", callID: "call_native_projection_entry" }
+    const entry = {
+        messageID: "msg_native_projection_entry",
+        callID: "call_native_projection_entry",
+    }
     const edit = { messageID: "msg_native_projection_edit", callID: "call_native_projection_edit" }
-    const leave = { messageID: "msg_native_projection_leave", callID: "call_native_projection_leave" }
+    const leave = {
+        messageID: "msg_native_projection_leave",
+        callID: "call_native_projection_leave",
+    }
     const contextMessages = toV2History(h.history)
     contextMessages.push(
         v2ToolCallMessage(
@@ -3048,15 +3583,27 @@ test("v2 completed transcript projection keeps ordinary work and receipts withou
         { action: "append", textItems: ["Interior staged memo text."] },
         edit,
     )
-    v2Harness.appendToolCall(edit.messageID, edit.callID, "edit_memo", {
-        action: "append",
-        textItems: ["Interior staged memo text."],
-    }, { text: "Memo edited.", created: 20 })
+    v2Harness.appendToolCall(
+        edit.messageID,
+        edit.callID,
+        "edit_memo",
+        {
+            action: "append",
+            textItems: ["Interior staged memo text."],
+        },
+        { text: "Memo edited.", created: 20 },
+    )
     const receipt = await v2Harness.execute("leave_housekeeping", { force: true }, leave)
-    v2Harness.appendToolCall(leave.messageID, leave.callID, "leave_housekeeping", { force: true }, {
-        text: receipt,
-        created: 30,
-    })
+    v2Harness.appendToolCall(
+        leave.messageID,
+        leave.callID,
+        "leave_housekeeping",
+        { force: true },
+        {
+            text: receipt,
+            created: 30,
+        },
+    )
 
     const before = {
         id: "msg_native_projection_before",
@@ -3109,7 +3656,12 @@ test("v2 completed transcript projection keeps ordinary work and receipts withou
         role: "assistant",
         content: [
             { type: "text", text: "leave thinking" },
-            { type: "tool-call", id: leave.callID, name: "leave_housekeeping", input: { force: true } },
+            {
+                type: "tool-call",
+                id: leave.callID,
+                name: "leave_housekeeping",
+                input: { force: true },
+            },
         ],
     }
     const leaveResult = {
@@ -3144,11 +3696,10 @@ test("v2 completed transcript projection keeps ordinary work and receipts withou
     await v2Harness.projectContext(request)
 
     assert.deepEqual(request.messages[0], before)
-    const projectedEntryResult = request.messages.find(
-        (message: any) =>
-            message.content?.some(
-                (part: any) => part.type === "tool-result" && part.id === entry.callID,
-            ),
+    const projectedEntryResult = request.messages.find((message: any) =>
+        message.content?.some(
+            (part: any) => part.type === "tool-result" && part.id === entry.callID,
+        ),
     ) as any
     assert.equal(
         projectedEntryResult.content[0].result.value,
@@ -3170,11 +3721,10 @@ test("v2 completed transcript projection keeps ordinary work and receipts withou
         (message: any) => message.id === leave.messageID,
     ) as any
     assert.deepEqual(projectedLeaveCall.content, [leaveCall.content[1]])
-    const projectedLeaveResult = request.messages.find(
-        (message: any) =>
-            message.content?.some(
-                (part: any) => part.type === "tool-result" && part.id === leave.callID,
-            ),
+    const projectedLeaveResult = request.messages.find((message: any) =>
+        message.content?.some(
+            (part: any) => part.type === "tool-result" && part.id === leave.callID,
+        ),
     ) as any
     assert.equal(projectedLeaveResult.content[0].result.value, receipt)
     assert.deepEqual(request.messages.at(-1), after)
@@ -3288,9 +3838,7 @@ test("v2 DCP deny suppresses guidance while keeping tag cleanup and stops", asyn
             {
                 id: "msg_native_system_deny_forged",
                 role: "assistant",
-                content: [
-                    { type: "text", text: "Done<dcp-message-id>m0001</dcp-message-id>." },
-                ],
+                content: [{ type: "text", text: "Done<dcp-message-id>m0001</dcp-message-id>." }],
             },
         ],
         options: {},
@@ -3998,11 +4546,15 @@ test("v2 context keeps the committed memo under internal agent signatures", asyn
 
         await v2Harness.projectContext(request)
 
-        assert.deepEqual(request.messages[0], {
-            id: "msg_dcp_memo",
-            role: "user",
-            content: [{ type: "text", text: "[Memo]\nInternal memo." }],
-        }, signature)
+        assert.deepEqual(
+            request.messages[0],
+            {
+                id: "msg_dcp_memo",
+                role: "user",
+                content: [{ type: "text", text: "[Memo]\nInternal memo." }],
+            },
+            signature,
+        )
         assert.equal(request.messages[1], user)
         assert.equal(request.system.length, 1)
         assert.equal(request.system[0]?.text, `${signature} for this request.`)
@@ -4669,7 +5221,10 @@ test("v2 append_summary applies the same text again from a different call", asyn
     })
     await v2Harness.execute("enter_housekeeping", {}, entry)
 
-    for (const [index, callID] of ["call_native_append_repeat_first", "call_native_append_repeat_second"].entries()) {
+    for (const [index, callID] of [
+        "call_native_append_repeat_first",
+        "call_native_append_repeat_second",
+    ].entries()) {
         const messageID = `msg_native_append_repeat_${index}`
         const input = { blockId: 1, text: " Repeated detail." }
         const result = await v2Harness.execute("append_summary", input, { messageID, callID })
@@ -4821,7 +5376,10 @@ test("v2 append_summary rejects a missing block without corrupting the staged bu
         v2Harness.execute(
             "append_summary",
             { blockId: 999, text: " Wrong block." },
-            { messageID: "msg_native_append_missing_block", callID: "call_native_append_missing_block" },
+            {
+                messageID: "msg_native_append_missing_block",
+                callID: "call_native_append_missing_block",
+            },
         ),
         /Block 999 not found/,
     )
@@ -5359,9 +5917,7 @@ test("v2 edit_summary edits a buffer produced by an earlier append and edit", as
 
     const committed = await persistedBlock(h.sessionID)
     assert.equal(committed?.activeVersionIndex, 2)
-    assert.deepEqual(committed?.summaryVersions, [
-        "Original parser findings. Green Blue tail.",
-    ])
+    assert.deepEqual(committed?.summaryVersions, ["Original parser findings. Green Blue tail."])
 })
 
 test("v2 edit_summary retries the same message and call once, including a fresh v2 setup", async (t) => {
@@ -5710,10 +6266,7 @@ test("v2 edit_summary follows split and join for empty oldString when replaceAll
     )
 
     const listing = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
-    assert.match(
-        listing,
-        /O-r-i-g-i-n-a-l- -p-a-r-s-e-r- -f-i-n-d-i-n-g-s-\.- -t-a-i-l-\./,
-    )
+    assert.match(listing, /O-r-i-g-i-n-a-l- -p-a-r-s-e-r- -f-i-n-d-i-n-g-s-\.- -t-a-i-l-\./)
 })
 
 test("v2 edit_summary keeps two sessions' staged buffers isolated in one setup", async (t) => {
@@ -5764,10 +6317,14 @@ test("v2 edit_summary keeps two sessions' staged buffers isolated in one setup",
     v2Harness.setSessionInfoFor(second.sessionID, { id: second.sessionID })
 
     await v2Harness.execute("enter_housekeeping", {}, firstEntry)
-    await v2Harness.execute("enter_housekeeping", {}, {
-        ...secondEntry,
-        sessionID: second.sessionID,
-    })
+    await v2Harness.execute(
+        "enter_housekeeping",
+        {},
+        {
+            ...secondEntry,
+            sessionID: second.sessionID,
+        },
+    )
     await recordV2ToolResult(
         v2Harness,
         "edit_summary",
@@ -6411,10 +6968,14 @@ test("v2 rewrite_summary keeps two sessions' draft versions isolated in one setu
     v2Harness.setSessionInfoFor(second.sessionID, { id: second.sessionID })
 
     await v2Harness.execute("enter_housekeeping", {}, firstEntry)
-    await v2Harness.execute("enter_housekeeping", {}, {
-        ...secondEntry,
-        sessionID: second.sessionID,
-    })
+    await v2Harness.execute(
+        "enter_housekeeping",
+        {},
+        {
+            ...secondEntry,
+            sessionID: second.sessionID,
+        },
+    )
     await recordV2ToolResult(
         v2Harness,
         "rewrite_summary",
@@ -6666,10 +7227,7 @@ test("v2 toggle_summary_version registers the shared v2 schema and exact descrip
     assert.equal(definition.input?.type, "object")
     assert.equal(definition.input?.additionalProperties, false)
     assert.deepEqual([...(definition.input?.required ?? [])].sort(), ["blockId", "version"])
-    assert.deepEqual(Object.keys(definition.input?.properties ?? {}).sort(), [
-        "blockId",
-        "version",
-    ])
+    assert.deepEqual(Object.keys(definition.input?.properties ?? {}).sort(), ["blockId", "version"])
     assert.equal(definition.input?.properties?.blockId?.type, "number")
     assert.equal(definition.input?.properties?.version?.type, "number")
     assert.equal(definition.options?.codemode, false)
@@ -6707,15 +7265,10 @@ for (const version of [0, 1, 2, 3]) {
         const { v2Harness } = await enterV2ToggleTransaction(t, h, contextMessages)
 
         const input = { blockId: 1, version }
-        const result = await recordV2ToolResult(
-            v2Harness,
-            "toggle_summary_version",
-            input,
-            {
-                messageID: `msg_native_toggle_select_${version}`,
-                callID: `call_native_toggle_select_${version}`,
-            },
-        )
+        const result = await recordV2ToolResult(v2Harness, "toggle_summary_version", input, {
+            messageID: `msg_native_toggle_select_${version}`,
+            callID: `call_native_toggle_select_${version}`,
+        })
         assert.equal(result, `Block #1 summary set to ${label}.`)
 
         const draft = await v2Harness.execute("fetch_summary_versions", { blockId: 1 })
@@ -7193,10 +7746,14 @@ test("v2 toggle_summary_version isolates autotoggle and selection across session
     v2Harness.setSessionInfoFor(second.sessionID, { id: second.sessionID })
 
     await v2Harness.execute("enter_housekeeping", {}, firstEntry)
-    await v2Harness.execute("enter_housekeeping", {}, {
-        ...secondEntry,
-        sessionID: second.sessionID,
-    })
+    await v2Harness.execute(
+        "enter_housekeeping",
+        {},
+        {
+            ...secondEntry,
+            sessionID: second.sessionID,
+        },
+    )
     const firstResult = await recordV2ToolResult(
         v2Harness,
         "toggle_summary_version",
@@ -7458,12 +8015,7 @@ async function seedV2ExpansionCommittedBlock(
     await h.leave()
     if (options.second) {
         await h.enter()
-        await stageBlock(
-            h,
-            options.second.summary,
-            options.second.startId,
-            options.second.endId,
-        )
+        await stageBlock(h, options.second.summary, options.second.startId, options.second.endId)
         await h.leave()
     }
     return { h, contextMessages: toV2History(h.history) }
@@ -7573,10 +8125,7 @@ test("v2 expand_block accumulates distinct draft coverage while committed covera
         new Set(secondDraft.block.effectiveMessageIds).size,
         secondDraft.block.effectiveMessageIds.length,
     )
-    assert.deepEqual(
-        [...secondDraft.addedMessageIds].sort(),
-        ["msg_source_3", "msg_source_4"],
-    )
+    assert.deepEqual([...secondDraft.addedMessageIds].sort(), ["msg_source_3", "msg_source_4"])
     assert.equal((await persistedBlockById(h.sessionID))?.endId, committedBefore?.endId)
     assert.deepEqual(
         (await persistedBlockById(h.sessionID))?.effectiveMessageIds,
@@ -7638,22 +8187,61 @@ test("v2 expand_block publishes coverage and one edited version at forced leave 
     assert.equal(committed?.pendingExpandedMessageIds, undefined)
 
     const projectionSource = [
-        { id: "msg_source_1", role: "user", content: [{ type: "text", text: "Original covered user" }] },
-        { id: "msg_source_3", role: "user", content: [{ type: "text", text: "Expanded covered user" }] },
-        { id: "msg_source_4", role: "assistant", content: [
-            { type: "reasoning", text: "Expanded covered reasoning" },
-            { type: "tool-call", id: "call_expanded_projection", name: "read", input: {} },
-        ] },
-        { role: "tool", content: [{ type: "tool-result", id: "call_expanded_projection", name: "read", result: { type: "text", value: "Expanded covered result" } }] },
+        {
+            id: "msg_source_1",
+            role: "user",
+            content: [{ type: "text", text: "Original covered user" }],
+        },
+        {
+            id: "msg_source_3",
+            role: "user",
+            content: [{ type: "text", text: "Expanded covered user" }],
+        },
+        {
+            id: "msg_source_4",
+            role: "assistant",
+            content: [
+                { type: "reasoning", text: "Expanded covered reasoning" },
+                { type: "tool-call", id: "call_expanded_projection", name: "read", input: {} },
+            ],
+        },
+        {
+            role: "tool",
+            content: [
+                {
+                    type: "tool-result",
+                    id: "call_expanded_projection",
+                    name: "read",
+                    result: { type: "text", value: "Expanded covered result" },
+                },
+            ],
+        },
     ]
     const checkProjection = async (host: typeof v2Harness) => {
-        const request = { sessionID: h.sessionID, messages: structuredClone(projectionSource), options: {} }
+        const request = {
+            sessionID: h.sessionID,
+            messages: structuredClone(projectionSource),
+            options: {},
+        }
         await host.projectContext(request)
-        assert.equal(request.messages.filter((message) => message.id?.startsWith("msg_dcp_block_")).length, 1)
-        assert.equal(request.messages.some((message) => projectionSource.some((source) => source.id !== undefined && source.id === message.id)), false)
+        assert.equal(
+            request.messages.filter((message) => message.id?.startsWith("msg_dcp_block_")).length,
+            1,
+        )
+        assert.equal(
+            request.messages.some((message) =>
+                projectionSource.some(
+                    (source) => source.id !== undefined && source.id === message.id,
+                ),
+            ),
+            false,
+        )
         assert.equal(request.messages[0]?.role, "user")
         assert.match(JSON.stringify(request.messages), /Parser findings\. Expanded detail\./)
-        assert.doesNotMatch(JSON.stringify(request.messages), /Expanded covered|Original covered|call_expanded_projection/)
+        assert.doesNotMatch(
+            JSON.stringify(request.messages),
+            /Expanded covered|Original covered|call_expanded_projection/,
+        )
     }
     await checkProjection(v2Harness)
 
@@ -7670,7 +8258,9 @@ test("v2 expand_block publishes coverage and one edited version at forced leave 
         await fresh.execute("fetch_summary_versions", { blockId: 1, version: 2 }),
         "Block #1 — Parser\nv2 (rewrite):\n\nParser findings. Expanded detail.",
     )
-    fresh.setContext(v2Harness.getContext().filter((message) => message.id !== committed?.compressMessageId))
+    fresh.setContext(
+        v2Harness.getContext().filter((message) => message.id !== committed?.compressMessageId),
+    )
     await checkProjection(fresh)
 })
 
@@ -7823,7 +8413,10 @@ for (const { name, args, error } of [
         )
         assert.deepEqual(await blockWithStagedChanges(h.sessionID), draftBefore)
         assert.deepEqual(await persistedBlockById(h.sessionID), committedBefore)
-        assert.equal(await v2Harness.execute("fetch_summary_versions", { blockId: 1 }), versionsBefore)
+        assert.equal(
+            await v2Harness.execute("fetch_summary_versions", { blockId: 1 }),
+            versionsBefore,
+        )
 
         await recordV2ToolResult(
             v2Harness,
@@ -7849,12 +8442,7 @@ for (const { name, args, error } of [
         )
         const committed = await persistedBlockById(h.sessionID)
         assert.equal(committed?.endId, "m0004")
-        for (const messageId of [
-            "msg_source_1",
-            "msg_source_2",
-            "msg_source_3",
-            "msg_source_4",
-        ]) {
+        for (const messageId of ["msg_source_1", "msg_source_2", "msg_source_3", "msg_source_4"]) {
             assert.ok(committed?.effectiveMessageIds.includes(messageId))
         }
         assert.equal(committed?.activeVersionIndex, 2)
@@ -8011,10 +8599,14 @@ test("v2 expand_block keeps two sessions' draft coverage isolated in one setup",
     v2Harness.setSessionInfoFor(second.sessionID, { id: second.sessionID })
 
     await v2Harness.execute("enter_housekeeping", {}, firstEntry)
-    await v2Harness.execute("enter_housekeeping", {}, {
-        ...secondEntry,
-        sessionID: second.sessionID,
-    })
+    await v2Harness.execute(
+        "enter_housekeeping",
+        {},
+        {
+            ...secondEntry,
+            sessionID: second.sessionID,
+        },
+    )
     await recordV2ToolResult(
         v2Harness,
         "expand_block",
@@ -8063,7 +8655,11 @@ test("v2 expand_block keeps two sessions' draft coverage isolated in one setup",
         callID: "call_native_expand_isolated_second_leave",
         sessionID: second.sessionID,
     }
-    const secondReceipt = await v2Harness.execute("leave_housekeeping", { force: true }, secondLeave)
+    const secondReceipt = await v2Harness.execute(
+        "leave_housekeeping",
+        { force: true },
+        secondLeave,
+    )
     v2Harness.appendToolCall(
         secondLeave.messageID,
         secondLeave.callID,
@@ -8270,12 +8866,7 @@ function v2RecallMessages(sessionID: string, prefix = "RECALL"): WithParts[] {
             "call_recall_read",
             `${prefix}_TOOL_OUTPUT export function validateToken...`,
         ),
-        ordinaryMessage(
-            sessionID,
-            "msg_recall_6",
-            "user",
-            `${prefix}_TRAILING_MARKER follow-up.`,
-        ),
+        ordinaryMessage(sessionID, "msg_recall_6", "user", `${prefix}_TRAILING_MARKER follow-up.`),
     ]
 }
 
@@ -8494,10 +9085,7 @@ for (const scenario of [
             sessionID: h.sessionID,
             contextMessages,
         })
-        await assert.rejects(
-            v2Harness.execute("recall_compressed", scenario.input),
-            scenario.error,
-        )
+        await assert.rejects(v2Harness.execute("recall_compressed", scenario.input), scenario.error)
     })
 }
 
@@ -8675,10 +9263,7 @@ for (const action of ["get", "search"] as const) {
                 action === "search"
                     ? { action, query: ".", ...scenario.range }
                     : { action, ...scenario.range }
-            await assert.rejects(
-                v2Harness.execute("recall_compressed", input),
-                scenario.error,
-            )
+            await assert.rejects(v2Harness.execute("recall_compressed", input), scenario.error)
         })
     }
 }
@@ -9096,7 +9681,13 @@ test("v2 server commands compress generation prompts with supplied focus and del
         contextMessages: toV2History(h.history),
         commandSurface: true,
     })
-    const files = [{ uri: "file:///focus.md", name: "focus.md", source: { type: "uri", uri: "file:///focus.md" } }]
+    const files = [
+        {
+            uri: "file:///focus.md",
+            name: "focus.md",
+            source: { type: "uri", uri: "file:///focus.md" },
+        },
+    ]
     const agents = [{ name: "reviewer" }]
     const skills = [{ id: "skill_review" }]
 
@@ -9157,10 +9748,15 @@ test("v2 server commands persist editor memo and summary files across setup rest
 
     const persisted = await readFile(getSessionFilePath(sessionID), "utf8")
     assert.match(persisted, /Saved memo from editor/)
-    assert.ok((await persistedBlock(sessionID)).summaryVersions.includes("Saved summary from editor"))
+    assert.ok(
+        (await persistedBlock(sessionID)).summaryVersions.includes("Saved summary from editor"),
+    )
     const restarted = await createV2Harness(t, options)
     assert.equal((await restarted.readMemo()).content, "Saved memo from editor")
-    assert.match(await restarted.execute("fetch_summary_versions", { blockId: 1 }), /Saved summary from editor/)
+    assert.match(
+        await restarted.execute("fetch_summary_versions", { blockId: 1 }),
+        /Saved summary from editor/,
+    )
     assert.equal(v2Harness.prompt.mock.callCount(), 0)
 })
 
@@ -9193,7 +9789,11 @@ test("v2 server commands exclude owned display-only synthetic while keeping ordi
         sessionID,
         options: {},
         messages: [
-            { id: "msg_source_1", role: "user", content: [{ type: "text", text: "Investigate the parser boundary." }] },
+            {
+                id: "msg_source_1",
+                role: "user",
+                content: [{ type: "text", text: "Investigate the parser boundary." }],
+            },
             {
                 id: "msg_owned_request_output",
                 role: "user",
@@ -9266,7 +9866,13 @@ async function runV2NotificationLifecycle(
         messageID: `msg_notify_enter_${suffix}`,
         callID: `call_notify_enter_${suffix}`,
     }
-    v2Harness.appendToolCall(enter.messageID, enter.callID, "enter_housekeeping", {}, { status: "running" })
+    v2Harness.appendToolCall(
+        enter.messageID,
+        enter.callID,
+        "enter_housekeeping",
+        {},
+        { status: "running" },
+    )
     await v2Harness.execute("enter_housekeeping", {}, enter)
     const input = {
         topic: "Parser",
@@ -9276,7 +9882,9 @@ async function runV2NotificationLifecycle(
         messageID: `msg_notify_compress_${suffix}`,
         callID: `call_notify_compress_${suffix}`,
     }
-    v2Harness.appendToolCall(compress.messageID, compress.callID, "compress", input, { status: "running" })
+    v2Harness.appendToolCall(compress.messageID, compress.callID, "compress", input, {
+        status: "running",
+    })
     await v2Harness.execute("compress", input, compress)
     const leave = {
         messageID: `msg_notify_leave_${suffix}`,

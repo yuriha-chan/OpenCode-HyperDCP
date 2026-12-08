@@ -322,7 +322,11 @@ const definition = {
                 const ownedDisplayOnlyIds = new Set(
                     v2Messages.filter(isOwnedDisplayOnlyMessage).map((message) => message.id),
                 )
-                prepareModelContext(request, history.map(housekeepingHistoryEntry), ownedDisplayOnlyIds)
+                prepareModelContext(
+                    request,
+                    history.map(housekeepingHistoryEntry),
+                    ownedDisplayOnlyIds,
+                )
                 const memoAllowed = !(state.isSubAgent && !config.experimental.allowSubAgents)
                 const byId = new Map(messages.map((message) => [message.info.id, message]))
                 const selected = request.messages.flatMap((message) => {

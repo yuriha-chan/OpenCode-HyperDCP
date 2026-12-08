@@ -17,15 +17,15 @@ line numbers, which move as implementation changes.
 
 ## 1. Suggested reading order
 
-| Pass | Read | Question to answer |
-| --- | --- | --- |
-| State model | [`lib/state/types.ts`](../lib/state/types.ts) | What is a block, which IDs does it contain, and which state belongs to a transaction? |
-| Storage | [`lib/paths.ts`](../lib/paths.ts), [`lib/state/persistence.ts`](../lib/state/persistence.ts), [`lib/state/state.ts`](../lib/state/state.ts) | What survives restart, and how is it restored? |
-| Staging and commit | [`lib/housekeeping/staging.ts`](../lib/housekeeping/staging.ts), [`lib/housekeeping/state.ts`](../lib/housekeeping/state.ts), [`lib/housekeeping/repository.ts`](../lib/housekeeping/repository.ts), [`lib/housekeeping/application.ts`](../lib/housekeeping/application.ts) | How are edits stored, calculated, applied, and reversed? |
-| Coverage | [`lib/compress/state.ts`](../lib/compress/state.ts), [`lib/expand-block.ts`](../lib/expand-block.ts), [`lib/messages/sync.ts`](../lib/messages/sync.ts) | How are block coverage and lookup indexes kept consistent? |
-| Host entry points | [`index.ts`](../index.ts), [`lib/hooks.ts`](../lib/hooks.ts), [`server.ts`](../server.ts) | Where does each host call the shared operations? |
-| Conversion and projection | [`lib/v2-session.ts`](../lib/v2-session.ts), [`lib/model-context.ts`](../lib/model-context.ts), [`lib/messages/prune.ts`](../lib/messages/prune.ts) | Which representation is being read or modified? |
-| Presentation | [`src/tui-state.ts`](../src/tui-state.ts), [`src/tui-cache.ts`](../src/tui-cache.ts), [`src/tui-client.ts`](../src/tui-client.ts), [`src/tui-events.ts`](../src/tui-events.ts) | Why can displayed history differ from model context? |
+| Pass                      | Read                                                                                                                                                                                                                                                                         | Question to answer                                                                    |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| State model               | [`lib/state/types.ts`](../lib/state/types.ts)                                                                                                                                                                                                                                | What is a block, which IDs does it contain, and which state belongs to a transaction? |
+| Storage                   | [`lib/paths.ts`](../lib/paths.ts), [`lib/state/persistence.ts`](../lib/state/persistence.ts), [`lib/state/state.ts`](../lib/state/state.ts)                                                                                                                                  | What survives restart, and how is it restored?                                        |
+| Staging and commit        | [`lib/housekeeping/staging.ts`](../lib/housekeeping/staging.ts), [`lib/housekeeping/state.ts`](../lib/housekeeping/state.ts), [`lib/housekeeping/repository.ts`](../lib/housekeeping/repository.ts), [`lib/housekeeping/application.ts`](../lib/housekeeping/application.ts) | How are edits stored, calculated, applied, and reversed?                              |
+| Coverage                  | [`lib/compress/state.ts`](../lib/compress/state.ts), [`lib/expand-block.ts`](../lib/expand-block.ts), [`lib/messages/sync.ts`](../lib/messages/sync.ts)                                                                                                                      | How are block coverage and lookup indexes kept consistent?                            |
+| Host entry points         | [`index.ts`](../index.ts), [`lib/hooks.ts`](../lib/hooks.ts), [`server.ts`](../server.ts)                                                                                                                                                                                    | Where does each host call the shared operations?                                      |
+| Conversion and projection | [`lib/v2-session.ts`](../lib/v2-session.ts), [`lib/model-context.ts`](../lib/model-context.ts), [`lib/messages/prune.ts`](../lib/messages/prune.ts)                                                                                                                          | Which representation is being read or modified?                                       |
+| Presentation              | [`src/tui-state.ts`](../src/tui-state.ts), [`src/tui-cache.ts`](../src/tui-cache.ts), [`src/tui-client.ts`](../src/tui-client.ts), [`src/tui-events.ts`](../src/tui-events.ts)                                                                                               | Why can displayed history differ from model context?                                  |
 
 ## 2. Data structures and identities
 
@@ -36,15 +36,15 @@ and process-local bookkeeping; it is **not** the on-disk schema.
 
 Its central compression fields are:
 
-| Field | Responsibility |
-| --- | --- |
-| `prune.messages.blocksById` | Block records, summaries, versions, coverage, origin, and activity metadata. |
-| `prune.messages.activeBlockIds` | Set of currently active block IDs. |
-| `prune.messages.activeByAnchorMessageId` | Where a block summary can be inserted in conversation order. |
-| `prune.messages.byMessageId` | Per-message historical and active block membership, plus a token count. Used to decide which originals to omit. |
-| `prune.tools` | Separate tool-pruning bookkeeping. Do not confuse it with whole-message block coverage. |
-| `messageIds` | Mapping between raw host IDs and short model-facing references. |
-| `housekeeping` / `housekeepingHistory` | Active workspace containing a reference and staging; ordered episode facts containing checkpoint and application references. |
+| Field                                    | Responsibility                                                                                                               |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `prune.messages.blocksById`              | Block records, summaries, versions, coverage, origin, and activity metadata.                                                 |
+| `prune.messages.activeBlockIds`          | Set of currently active block IDs.                                                                                           |
+| `prune.messages.activeByAnchorMessageId` | Where a block summary can be inserted in conversation order.                                                                 |
+| `prune.messages.byMessageId`             | Per-message historical and active block membership, plus a token count. Used to decide which originals to omit.              |
+| `prune.tools`                            | Separate tool-pruning bookkeeping. Do not confuse it with whole-message block coverage.                                      |
+| `messageIds`                             | Mapping between raw host IDs and short model-facing references.                                                              |
+| `housekeeping` / `housekeepingHistory`   | Active workspace containing a reference and staging; ordered episode facts containing checkpoint and application references. |
 
 `CompressionBlock` deserves a separate read. In particular:
 
@@ -65,13 +65,13 @@ that seeing a correct block in `blocksById` proves that `byMessageId` is complet
 
 ### IDs with different jobs
 
-| Identity | Example / owner | Use |
-| --- | --- | --- |
-| Raw message ID | Host message ID | History lookup, coverage, anchors, transaction message identity. |
-| Short reference | `m0001` | Model-facing selection; `messageIds.byRawId` and `byRef` translate it. |
-| Block reference | `b1` | Summary identity, distinct from a message reference. |
-| Tool-call ID | Host call ID | Message/call identity for the edit duplication guard and call/result association. |
-| Part ID | SDK part field | Representation field; not persisted housekeeping source identity. |
+| Identity        | Example / owner | Use                                                                               |
+| --------------- | --------------- | --------------------------------------------------------------------------------- |
+| Raw message ID  | Host message ID | History lookup, coverage, anchors, transaction message identity.                  |
+| Short reference | `m0001`         | Model-facing selection; `messageIds.byRawId` and `byRef` translate it.            |
+| Block reference | `b1`            | Summary identity, distinct from a message reference.                              |
+| Tool-call ID    | Host call ID    | Message/call identity for the edit duplication guard and call/result association. |
+| Part ID         | SDK part field  | Representation field; not persisted housekeeping source identity.                 |
 
 Read [`lib/message-ids.ts`](../lib/message-ids.ts) for `assignMessageRefs` and tag
 formatting. Allocation is suppressed during housekeeping. Reverse reference lookup
@@ -321,16 +321,16 @@ reported usage; counters, text estimates, and provider usage are different quant
 
 ## 7. Tests to read beside the implementation
 
-| Concern | Focused source examples |
-| --- | --- |
-| Initialization, publication and saved-data conversion | `tests/housekeeping.test.ts`, `tests/released-housekeeping.test.ts`, `tests/skill-state.test.ts` |
-| Semantic staging, persistence and history restoration | `tests/housekeeping-repository.test.ts`, `tests/housekeeping-acceptance.test.ts`, `tests/housekeeping-application.test.ts`, `tests/housekeeping-episodes.test.ts` |
-| Block synchronization and replacement | `tests/messages-sync.test.ts`, `tests/messages-prune.test.ts`, `tests/expand-block.test.ts` |
-| Housekeeping visibility and call identity | `tests/housekeeping-history.test.ts`, `tests/request-tag-cleanup.test.ts` |
-| Actual v2 registration-to-operation connections | `tests/host-permissions.test.ts`; search test names for `v2 block projection` and `v2 expand_block` |
-| Native content normalization | `tests/recall-compressed.test.ts`, `tests/token-usage.test.ts` |
-| Subagent lifecycle, delivered reports, and persistence | `tests/subagent-protection.test.ts` |
-| Presentation cache and native refresh wiring | `tests/tui-state.test.ts`, `tests/tui-cache.test.ts`, `tests/tui-client.test.ts`, `tests/tui-events.test.ts` |
+| Concern                                                | Focused source examples                                                                                                                                           |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Initialization, publication and saved-data conversion  | `tests/housekeeping.test.ts`, `tests/released-housekeeping.test.ts`, `tests/skill-state.test.ts`                                                                  |
+| Semantic staging, persistence and history restoration  | `tests/housekeeping-repository.test.ts`, `tests/housekeeping-acceptance.test.ts`, `tests/housekeeping-application.test.ts`, `tests/housekeeping-episodes.test.ts` |
+| Block synchronization and replacement                  | `tests/messages-sync.test.ts`, `tests/messages-prune.test.ts`, `tests/expand-block.test.ts`                                                                       |
+| Housekeeping visibility and call identity              | `tests/housekeeping-history.test.ts`, `tests/request-tag-cleanup.test.ts`                                                                                         |
+| Actual v2 registration-to-operation connections        | `tests/host-adapters.test.ts`; search test names for `v2 block projection` and `v2 expand_block`                                                                  |
+| Native content normalization                           | `tests/recall-compressed.test.ts`, `tests/token-usage.test.ts`                                                                                                    |
+| Subagent lifecycle, delivered reports, and persistence | `tests/subagent-protection.test.ts`                                                                                                                               |
+| Presentation cache and native refresh wiring           | `tests/tui-state.test.ts`, `tests/tui-cache.test.ts`, `tests/tui-client.test.ts`, `tests/tui-events.test.ts`                                                      |
 
 When tracing a defect, first identify the representation and ownership layer. Then
 follow one raw message ID through host history, block coverage, lookup membership,

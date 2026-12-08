@@ -6,10 +6,7 @@ import {
     type BlockApplication,
     type HousekeepingApplication,
 } from "../housekeeping/application"
-import type {
-    HousekeepingEpisode,
-    HousekeepingOperationCheckpoint,
-} from "../housekeeping/episodes"
+import type { HousekeepingEpisode, HousekeepingOperationCheckpoint } from "../housekeeping/episodes"
 import {
     createHousekeepingRepository,
     type HousekeepingEntry,
@@ -209,9 +206,7 @@ function existingBlockChanges(
             blockId: after.blockId,
             active: after.active,
             deactivatedByUser: after.deactivatedByUser,
-            ...(after.deactivatedAt !== undefined
-                ? { deactivatedAt: after.deactivatedAt }
-                : {}),
+            ...(after.deactivatedAt !== undefined ? { deactivatedAt: after.deactivatedAt } : {}),
             ...(after.deactivatedByBlockId !== undefined
                 ? { deactivatedByBlockId: after.deactivatedByBlockId }
                 : {}),
@@ -246,17 +241,14 @@ function v101StagedChanges(
         edits.push({
             kind: "prune-tools",
             tools: changedTools,
-            pruneTokens:
-                after.stats.pruneTokenCounter === 0 ? before.stats.pruneTokenCounter : 0,
+            pruneTokens: after.stats.pruneTokenCounter === 0 ? before.stats.pruneTokenCounter : 0,
         })
 
     let savedContribution = 0
-    for (const edit of edits)
-        if (edit.kind === "prune-tools") savedContribution += edit.pruneTokens
+    for (const edit of edits) if (edit.kind === "prune-tools") savedContribution += edit.pruneTokens
     const residual =
         after.stats.totalPruneTokens - before.stats.totalPruneTokens - savedContribution
-    if (residual !== 0)
-        edits.push({ kind: "change-compression-savings", tokens: residual })
+    if (residual !== 0) edits.push({ kind: "change-compression-savings", tokens: residual })
 
     return edits
 }
@@ -268,8 +260,7 @@ function operationCompressionReport(
 ): CompressionReport {
     const entries = (source.notifications ?? []).filter((notification) =>
         edits.some(
-            (edit) =>
-                edit.kind === "create-block" && edit.block.blockId === notification.blockId,
+            (edit) => edit.kind === "create-block" && edit.block.blockId === notification.blockId,
         ),
     )
     const topic =
@@ -301,10 +292,7 @@ async function buildCompletedApplication(
         if (change) blocks.push(change)
     }
     const tools: HousekeepingApplication["tools"] = []
-    const toolIds = new Set<string>([
-        ...base.prune.tools.keys(),
-        ...committed.prune.tools.keys(),
-    ])
+    const toolIds = new Set<string>([...base.prune.tools.keys(), ...committed.prune.tools.keys()])
     for (const callId of toolIds) {
         const before = base.prune.tools.get(callId)
         const after = committed.prune.tools.get(callId)
@@ -327,10 +315,8 @@ async function buildCompletedApplication(
             ),
         },
         accounting: {
-            totalPruneTokens:
-                committed.stats.totalPruneTokens - base.stats.totalPruneTokens,
-            pruneTokenCounter:
-                committed.stats.pruneTokenCounter - base.stats.pruneTokenCounter,
+            totalPruneTokens: committed.stats.totalPruneTokens - base.stats.totalPruneTokens,
+            pruneTokenCounter: committed.stats.pruneTokenCounter - base.stats.pruneTokenCounter,
         },
         ...(!isDeepStrictEqual(base.memo, committed.memo)
             ? {
@@ -356,7 +342,9 @@ export async function convertV101Housekeeping(
     historyRecords: readonly Record<string, unknown>[] | undefined,
     activeRecord: Record<string, unknown> | null | undefined,
     repository: HousekeepingRepository = createHousekeepingRepository(),
-): Promise<{ history: HousekeepingEpisode[]; workspace: HousekeepingWorkspace | null } | undefined> {
+): Promise<
+    { history: HousekeepingEpisode[]; workspace: HousekeepingWorkspace | null } | undefined
+> {
     const records = historyRecords ?? []
     if (records.length === 0) return undefined
     if (!records.every(isReleasedTransaction)) return undefined
@@ -366,8 +354,7 @@ export async function convertV101Housekeeping(
 
     for (const rawRecord of records) {
         const stored = asTransaction(rawRecord)
-        const source =
-            !stored.completed && active && active.id === stored.id ? active : stored
+        const source = !stored.completed && active && active.id === stored.id ? active : stored
         const base = (await readHousekeepingCheckpoint(sessionId, source.baseRef)).base
         const entry: HousekeepingEntry = {
             episodeId: source.id,
@@ -401,8 +388,7 @@ export async function convertV101Housekeeping(
 
         for (const key of source.operationOrder) {
             const operation = source.operationRecords.find(
-                (candidate) =>
-                    operationKey(candidate.messageId, candidate.callId) === key,
+                (candidate) => operationKey(candidate.messageId, candidate.callId) === key,
             )
             if (!operation)
                 throw new Error(`Released housekeeping operation ${key} has no saved record.`)
@@ -414,9 +400,7 @@ export async function convertV101Housekeeping(
             const checkpoint = await readHousekeepingCheckpoint(sessionId, draftRef)
             const edits = v101StagedChanges(previous, checkpoint.draft)
             const result =
-                source.operationResults[key]?.result ??
-                source.operations[key] ??
-                operation.result
+                source.operationResults[key]?.result ?? source.operations[key] ?? operation.result
             staging.operations.push({
                 messageId: operation.messageId,
                 callId: operation.callId,
@@ -426,8 +410,7 @@ export async function convertV101Housekeeping(
                 edits,
             })
             const report = operationCompressionReport(source, edits, operation.input)
-            if (report.entries.length > 0)
-                staging.compressionReport.entries.push(...report.entries)
+            if (report.entries.length > 0) staging.compressionReport.entries.push(...report.entries)
             if (report.topic !== undefined) staging.compressionReport.topic = report.topic
             const checkpointRef = await repository.persistCheckpoint(
                 sessionId,
@@ -473,9 +456,7 @@ export async function convertV101Housekeeping(
             entryCreatedAt: source.entryCreatedAt,
             sourceMessageIds: normalizedSourceMessageIds(source.sourceParts),
             baseRevision: source.baseRevision,
-            ...(source.entryGuidance !== undefined
-                ? { entryGuidance: source.entryGuidance }
-                : {}),
+            ...(source.entryGuidance !== undefined ? { entryGuidance: source.entryGuidance } : {}),
             reference,
             entryCheckpoint,
             operations,

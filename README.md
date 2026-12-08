@@ -43,6 +43,7 @@ The **DCP Messages** view (`/dcp-tui-messages`) lets you browse underlying messa
 ### Memo — durable project memory
 
 The **memo** is a per-session document that survives compaction. The agent keeps working commands, user constraints, and procedural knowledge there, so frequently needed facts remain accessible rather than becoming buried in conversation history. Agents are instructed to update the memo every time entering housekeeping mode.
+
 ### Skills
 
 The native `skill` tool loads skills through OpenCode. A successful load marks the skill loaded; `unload_skill` removes it. The protected list is separate: only a successful `leave_housekeeping` copies the loaded list into it, and protected skill calls and results are injected immediately after the memo, or at the same context anchor when there is no memo. Open **DCP Skills** (`/dcp-tui-skills`) to inspect the current session's loaded list and which skills are being injected as protected context.
@@ -63,7 +64,6 @@ The primary purpose of this transactional design is to preserve prefix-based KV 
 
 Ordinary tools are blocked during housekeeping by default. This restriction keeps the housekeeping section focused, so the agen't doesn't drift into task work before leaving the transaction. (configurable via [`housekeeping.allowedTools`](docs/context-reference.md#configuration); OpenCode permissions still apply).
 
-
 The agent has the same controls you do in the housekeeping mode, so context management can happen mid-task without breaking the observable model:
 
 - `recall_compressed` — search and retrieve the original messages folded into any block.
@@ -76,11 +76,13 @@ The agent has the same controls you do in the housekeeping mode, so context mana
 Install from the npm registry:
 
 OpenCode v1:
+
 ```sh
 opencode plugin @architectural-composition/opencode-hyperdcp@latest
 ```
 
 OpenCode v2:
+
 ```sh
 opencode plugin add  @architectural-composition/opencode-hyperdcp@latest
 ```
@@ -94,6 +96,7 @@ HyperDCP's own settings belong in a separate [`dcp.jsonc` file](docs/context-ref
 Use an installed OpenCode session with a completed investigation or other finished conversation worth summarizing.
 
 1. Read a few files to build up context. (Compression requires at least 2,000 tokens by default.)
+
 ```txt
 Read /path/to/file1 and /path/to/file2
 ```
@@ -206,9 +209,9 @@ Compression protection is configured separately:
 ```
 
 - `compress.protectSubagent` accepts `none`, `metadata` (default), or `full`.
-  - `none` leaves subagent messages subject to ordinary compression.
-  - `metadata` retains every running execution, plus terminal executions whose termination message is covered by the last summary block projected in conversation order, with calling reference, child session, status, title, steering references, and result reference.
-  - `full` also retains that execution's delivered report, without fetching a later answer from the child session.
+    - `none` leaves subagent messages subject to ordinary compression.
+    - `metadata` retains every running execution, plus terminal executions whose termination message is covered by the last summary block projected in conversation order, with calling reference, child session, status, title, steering references, and result reference.
+    - `full` also retains that execution's delivered report, without fetching a later answer from the child session.
 - `compress.protectedTools` protects configured tool outputs during compression. `task` and `subagent` outputs are not appended through this generic list.
 
 See the [configuration reference](docs/context-reference.md#configuration) for all options.

@@ -29,10 +29,11 @@ test("memo edit batches apply accepted edits in order without changing their inp
 test("a rejected memo edit batch does not publish its earlier edits", () => {
     const memo: Memo = ["Committed"]
     assert.throws(
-        () => applyMemoEdits(memo, [
-            { type: "append", content: "Alpha" },
-            { type: "append", content: "Committed" },
-        ]),
+        () =>
+            applyMemoEdits(memo, [
+                { type: "append", content: "Alpha" },
+                { type: "append", content: "Committed" },
+            ]),
         /duplicate/i,
     )
     assert.equal(renderMemo(memo), "Committed")

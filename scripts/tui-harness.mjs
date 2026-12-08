@@ -1,6 +1,17 @@
 import { spawn, spawnSync } from "node:child_process"
 import { DatabaseSync } from "node:sqlite"
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs"
+import {
+    closeSync,
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    openSync,
+    readFileSync,
+    readSync,
+    rmSync,
+    statSync,
+    writeFileSync,
+} from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -58,7 +69,9 @@ export function ansiToText(raw, { cols = DEFAULT_COLS, rows = DEFAULT_ROWS } = {
                 }
                 const params = match[1]
                 const final = match[3]
-                const nums = params.split(";").map((value) => (value === "" ? undefined : Number(value)))
+                const nums = params
+                    .split(";")
+                    .map((value) => (value === "" ? undefined : Number(value)))
                 const first = nums[0] ?? 1
                 switch (final) {
                     case "H":
@@ -208,11 +221,15 @@ export function makeIsolatedProject(baseDir, { pluginDir = repoRoot } = {}) {
 
     writeFileSync(
         path.join(dir, "opencode.json"),
-        JSON.stringify({ "$schema": "https://opencode.ai/config.json", plugin: [pluginDir] }, null, 2),
+        JSON.stringify(
+            { $schema: "https://opencode.ai/config.json", plugin: [pluginDir] },
+            null,
+            2,
+        ),
     )
     writeFileSync(
         path.join(dir, "tui.json"),
-        JSON.stringify({ "$schema": "https://opencode.ai/tui.json", plugin: [pluginDir] }, null, 2),
+        JSON.stringify({ $schema: "https://opencode.ai/tui.json", plugin: [pluginDir] }, null, 2),
     )
 
     return {
@@ -253,7 +270,9 @@ export function bootstrapSession(project, { timeoutMs = 90000 } = {}) {
     })
     const dbFile = path.join(project.dataHome, "opencode", "opencode.db")
     if (!existsSync(dbFile)) {
-        throw new Error(`opencode run did not create a database (status ${result.status}, signal ${result.signal})`)
+        throw new Error(
+            `opencode run did not create a database (status ${result.status}, signal ${result.signal})`,
+        )
     }
     const db = new DatabaseSync(dbFile)
     const row = db.prepare("SELECT id FROM session ORDER BY time_created DESC LIMIT 1").get()
@@ -291,7 +310,10 @@ export function seedSessionTranscript(project, transcript) {
         db.prepare("DELETE FROM part WHERE session_id = ?").run(transcript.sessionId)
         db.prepare("DELETE FROM message WHERE session_id = ?").run(transcript.sessionId)
         if (transcript.title) {
-            db.prepare("UPDATE session SET title = ? WHERE id = ?").run(transcript.title, transcript.sessionId)
+            db.prepare("UPDATE session SET title = ? WHERE id = ?").run(
+                transcript.title,
+                transcript.sessionId,
+            )
         }
         const insertMessage = db.prepare(
             "INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)",
@@ -352,7 +374,9 @@ export async function runTui(options) {
         recordFrames = false,
     } = options
 
-    const rawCapture = captureFile ? captureFile.replace(/\.cast$/, ".raw") : path.join(cwd, ".capture.raw")
+    const rawCapture = captureFile
+        ? captureFile.replace(/\.cast$/, ".raw")
+        : path.join(cwd, ".capture.raw")
 
     const env = {
         ...process.env,
@@ -375,7 +399,9 @@ export async function runTui(options) {
         .filter((line) => line && !line.startsWith("#"))
         .map((line) => {
             const [keyPart, delayPart] = line.split("|")
-            return delayPart ? `${encodeKeys(keyPart.trim())}|${delayPart.trim()}` : encodeKeys(keyPart.trim())
+            return delayPart
+                ? `${encodeKeys(keyPart.trim())}|${delayPart.trim()}`
+                : encodeKeys(keyPart.trim())
         })
         .join("\n")
     writeFileSync(keysFile, encodedKeys)
@@ -402,18 +428,29 @@ export async function runTui(options) {
         "python3",
         [
             ptyDriverPath,
-            "--cwd", cwd,
-            "--capture", rawCapture,
-            "--cols", String(cols),
-            "--rows", String(rows),
-            "--startup-ms", String(startupMs),
-            "--startup-max-ms", String(startupMaxMs),
-            "--wait-for", waitFor,
-            "--settle-ms", String(settleMs),
-            "--timeout-ms", String(timeoutMs),
-            "--term", "xterm-256color",
+            "--cwd",
+            cwd,
+            "--capture",
+            rawCapture,
+            "--cols",
+            String(cols),
+            "--rows",
+            String(rows),
+            "--startup-ms",
+            String(startupMs),
+            "--startup-max-ms",
+            String(startupMaxMs),
+            "--wait-for",
+            waitFor,
+            "--settle-ms",
+            String(settleMs),
+            "--timeout-ms",
+            String(timeoutMs),
+            "--term",
+            "xterm-256color",
             "--respond",
-            "--keys-file", keysFile,
+            "--keys-file",
+            keysFile,
             ...(stepsFile ? ["--steps-file", stepsFile, "--result-file", resultFile] : []),
             "--",
             command,
@@ -466,9 +503,12 @@ export async function runTui(options) {
 
     // The driver enforces its own scenario timeout, but guard against a wedged
     // driver so the harness cannot hang forever.
-    const hardStop = setTimeout(() => {
-        child.kill("SIGKILL")
-    }, timeoutMs + startupMs + settleMs + 15000)
+    const hardStop = setTimeout(
+        () => {
+            child.kill("SIGKILL")
+        },
+        timeoutMs + startupMs + settleMs + 15000,
+    )
 
     await Promise.race([done, sleep(timeoutMs + startupMs + settleMs + 20000)])
     clearTimeout(hardStop)
@@ -487,13 +527,31 @@ export async function runTui(options) {
         }
     }
 
-    return { raw, text, stderr, rawCapture, frames, stepResults, pngRequests: stepResults?.pngRequests ?? [] }
+    return {
+        raw,
+        text,
+        stderr,
+        rawCapture,
+        frames,
+        stepResults,
+        pngRequests: stepResults?.pngRequests ?? [],
+    }
 }
 
 // Renders an HTML capture (from a {"png": ...} step) to a PNG using the machine's
 // chromium in headless screenshot mode. Returns the PNG path, or null if the
 // renderer is unavailable or the render failed.
-export function htmlToPng(htmlPath, pngPath, { cols = DEFAULT_COLS, rows = DEFAULT_ROWS, width, height, renderer = process.env.CHROMIUM } = {}) {
+export function htmlToPng(
+    htmlPath,
+    pngPath,
+    {
+        cols = DEFAULT_COLS,
+        rows = DEFAULT_ROWS,
+        width,
+        height,
+        renderer = process.env.CHROMIUM,
+    } = {},
+) {
     if (!existsSync(htmlPath)) return null
     const chromium = renderer || findChromium()
     if (!chromium) return null
@@ -517,26 +575,31 @@ export function htmlToPng(htmlPath, pngPath, { cols = DEFAULT_COLS, rows = DEFAU
 
 function findChromium() {
     for (const candidate of ["chromium", "chromium-browser", "google-chrome", "chrome"]) {
-        const probe = spawnSync("sh", ["-c", `command -v ${candidate}`], { stdio: ["ignore", "pipe", "ignore"] })
+        const probe = spawnSync("sh", ["-c", `command -v ${candidate}`], {
+            stdio: ["ignore", "pipe", "ignore"],
+        })
         if (probe.status === 0) return probe.stdout.toString().trim()
     }
     return null
 }
 
-export function writeAsciicast(text, outFile, { cols = DEFAULT_COLS, rows = DEFAULT_ROWS, delay = 0.2 } = {}) {
+export function writeAsciicast(
+    text,
+    outFile,
+    { cols = DEFAULT_COLS, rows = DEFAULT_ROWS, delay = 0.2 } = {},
+) {
     const lines = [
-        JSON.stringify({ version: 2, width: cols, height: rows, timestamp: Math.floor(Date.now() / 1000) }),
+        JSON.stringify({
+            version: 2,
+            width: cols,
+            height: rows,
+            timestamp: Math.floor(Date.now() / 1000),
+        }),
     ]
     const chunks = text.split("\n")
     chunks.forEach((chunk, index) => {
         const data = index === chunks.length - 1 ? chunk : `${chunk}\n`
-        lines.push(
-            JSON.stringify([
-                Number((index * delay).toFixed(2)),
-                "o",
-                data,
-            ]),
-        )
+        lines.push(JSON.stringify([Number((index * delay).toFixed(2)), "o", data]))
     })
     writeFileSync(outFile, `${lines.join("\n")}\n`)
     return outFile
@@ -550,18 +613,29 @@ export function writeRawAnsi(raw, outFile) {
 // Renders the incremental PTY output timeline into screen snapshots. Each entry
 // is the visible screen after replaying all chunks up to and including that one,
 // so palette/dialog frames that are later overwritten remain observable.
-export function renderFrameSnapshots(frames, { cols = DEFAULT_COLS, rows = DEFAULT_ROWS, maxSnapshots = 400 } = {}) {
+export function renderFrameSnapshots(
+    frames,
+    { cols = DEFAULT_COLS, rows = DEFAULT_ROWS, maxSnapshots = 400 } = {},
+) {
     if (!frames || frames.length === 0) return []
     const picked =
         frames.length <= maxSnapshots
             ? frames
-            : Array.from({ length: maxSnapshots }, (_, k) => frames[Math.floor((k * frames.length) / maxSnapshots)])
+            : Array.from(
+                  { length: maxSnapshots },
+                  (_, k) => frames[Math.floor((k * frames.length) / maxSnapshots)],
+              )
     const base = frames[0].t
     const out = []
     let lastText = null
     for (const frame of picked) {
         const text = ansiToText(frame.text, { cols, rows })
-        out.push({ dtMs: frame.t - base, bytes: frame.text.length, text, changed: text !== lastText })
+        out.push({
+            dtMs: frame.t - base,
+            bytes: frame.text.length,
+            text,
+            changed: text !== lastText,
+        })
         lastText = text
     }
     return out

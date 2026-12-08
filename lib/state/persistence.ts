@@ -29,10 +29,7 @@ import type {
     HousekeepingRepository,
 } from "../housekeeping/repository"
 import { createHousekeepingRepository } from "../housekeeping/repository"
-import type {
-    HousekeepingEpisode,
-    HousekeepingOperationCheckpoint,
-} from "../housekeeping/episodes"
+import type { HousekeepingEpisode, HousekeepingOperationCheckpoint } from "../housekeeping/episodes"
 import type { Memo } from "../memo"
 import { decodePersistedMemo, isRecord } from "./housekeeping-draft-codec"
 import { isHousekeepingRefId } from "./housekeeping-draft-store"
@@ -121,7 +118,9 @@ export function serializeHousekeepingWorkspace(
     return serializeEpisodeReference(workspace.reference)
 }
 
-export function serializeHousekeepingEpisode(episode: HousekeepingEpisode): Record<string, unknown> {
+export function serializeHousekeepingEpisode(
+    episode: HousekeepingEpisode,
+): Record<string, unknown> {
     return {
         id: episode.id,
         sessionId: episode.sessionId,
@@ -270,8 +269,7 @@ function restoreHousekeepingEpisode(value: unknown, label: string): Housekeeping
 
 export function restoreHousekeepingEpisodes(value: unknown): HousekeepingEpisode[] {
     if (value === undefined) return []
-    if (!Array.isArray(value))
-        invalidMetadata("housekeepingHistory is not an array.")
+    if (!Array.isArray(value)) invalidMetadata("housekeepingHistory is not an array.")
     return value.map((entry, index) =>
         restoreHousekeepingEpisode(entry, `housekeepingHistory[${index}]`),
     )
@@ -498,9 +496,7 @@ export async function saveSessionStateStrict(
             housekeeping: sessionState.housekeeping
                 ? serializeHousekeepingWorkspace(sessionState.housekeeping)
                 : null,
-            housekeepingHistory: sessionState.housekeepingHistory.map(
-                serializeHousekeepingEpisode,
-            ),
+            housekeepingHistory: sessionState.housekeepingHistory.map(serializeHousekeepingEpisode),
         }
         await writePersistedSessionState(sessionState.sessionId, state, logger, true)
     })

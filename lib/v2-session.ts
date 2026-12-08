@@ -281,10 +281,7 @@ function userAttachmentParts(message: V2SessionMessage, sessionID: string): Core
     })
 }
 
-export function normalizeV2History(
-    messages: V2SessionMessage[],
-    sessionID: string,
-): WithParts[] {
+export function normalizeV2History(messages: V2SessionMessage[], sessionID: string): WithParts[] {
     return messages.flatMap((message): WithParts[] => {
         const created = message.time?.created ?? 0
         if (message.type === "user" || message.type === "synthetic") {

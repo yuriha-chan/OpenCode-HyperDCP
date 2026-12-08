@@ -6,6 +6,7 @@ import type { PluginConfig } from "../lib/config"
 import { getSessionFilePath } from "../lib/paths"
 import { Logger } from "../lib/logger"
 import { prune } from "../lib/messages/prune"
+import { summaryDocument } from "../lib/summary-text"
 import {
     createSkillExecuteAfterHandler,
     createSkillExecuteBeforeHandler,
@@ -246,7 +247,7 @@ function skillNames(parts: ToolPart[]): unknown[] {
 
 function textSyntheticMessages(messages: WithParts[], text: string): WithParts[] {
     return messages.filter((message) =>
-        message.parts.some((part) => part.type === "text" && part.text === text),
+        message.parts.some((part) => part.type === "text" && summaryDocument(part.text) === text),
     )
 }
 
@@ -349,8 +350,10 @@ test("prune places protected skill messages after the final active summary and m
 
     runPrune(state, messages)
 
-    const finalSummary = textSyntheticMessages(messages, "second summary")[0]!
-    const memo = textSyntheticMessages(messages, "[Memo]\nRemember skills")[0]!
+    const finalSummary = textSyntheticMessages(messages, "second summary")[0]
+    const memo = textSyntheticMessages(messages, "[Memo]\nRemember skills")[0]
+    assert.ok(finalSummary)
+    assert.ok(memo)
     const injected = injectedSkillParts(messages)
     assert.deepEqual(skillNames(injected), ["alpha", "beta"])
     assert.ok(messages.indexOf(finalSummary) < messages.indexOf(memo))
@@ -377,7 +380,8 @@ test("prune places protected skill messages after the final summary without a me
 
     runPrune(state, messages)
 
-    const finalSummary = textSyntheticMessages(messages, "only summary")[0]!
+    const finalSummary = textSyntheticMessages(messages, "only summary")[0]
+    assert.ok(finalSummary)
     const injected = injectedSkillParts(messages)
     assert.deepEqual(skillNames(injected), ["alpha"])
     assert.equal(

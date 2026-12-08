@@ -214,7 +214,9 @@ function stripText<Value extends Record<string, unknown>>(value: Value, key: str
 
 function stripTextPart<
     Part extends
-        MessagePart | { type: "text"; text: string } | { type: "file"; uri: string; mime: string },
+        | MessagePart
+        | { type: "text"; text: string }
+        | { type: "file"; uri: string; mime: string },
 >(part: Part): Part {
     return isRecord(part) && part.type === "text" ? stripText(part, "text") : part
 }

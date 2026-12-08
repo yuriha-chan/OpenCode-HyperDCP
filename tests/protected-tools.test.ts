@@ -118,7 +118,12 @@ function toolMessage(
     options: ToolMessageOptions = {},
 ): WithParts {
     return {
-        info: { id: messageId, role: "assistant", sessionID, time: { created: 1 } } as WithParts["info"],
+        info: {
+            id: messageId,
+            role: "assistant",
+            sessionID,
+            time: { created: 1 },
+        } as WithParts["info"],
         parts: [
             {
                 id: `${callID}-part`,
@@ -204,14 +209,11 @@ test("explicit task and subagent protection excludes their output while keeping 
     })
     const read = toolMessage(sessionID, "msg_read", "call_read", "READ_OUTPUT", { tool: "read" })
 
-    const result = await runAppend(
-        [task, subagent, read],
-        {
-            task: { protect: true },
-            subagent: { protect: true },
-            read: { protect: true },
-        },
-    )
+    const result = await runAppend([task, subagent, read], {
+        task: { protect: true },
+        subagent: { protect: true },
+        read: { protect: true },
+    })
 
     assert.doesNotMatch(result, /TASK_OUTPUT|SUBAGENT_OUTPUT/)
     assert.match(result, /READ_OUTPUT/)
@@ -255,9 +257,13 @@ test("protected file patterns exclude task and subagent output while keeping an 
         input,
     })
 
-    const result = await runAppend([task, subagent, read], {}, {
-        protectedFilePatterns: ["src/**"],
-    })
+    const result = await runAppend(
+        [task, subagent, read],
+        {},
+        {
+            protectedFilePatterns: ["src/**"],
+        },
+    )
 
     assert.doesNotMatch(result, /TASK_OUTPUT|SUBAGENT_OUTPUT/)
     assert.match(result, /READ_OUTPUT/)

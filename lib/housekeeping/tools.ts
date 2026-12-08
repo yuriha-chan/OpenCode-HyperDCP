@@ -10,13 +10,14 @@ import {
 } from "./history"
 import { withSessionCoordinator } from "./coordinator"
 import { activeHousekeepingEpisode, buildEntryGuidance, loadAndReconcileSession } from "./state"
-import { LEAVE_QUALIFYING_OPERATIONS, type SharedOperationContext, type ToolExecutionContext } from "./types"
+import {
+    LEAVE_QUALIFYING_OPERATIONS,
+    type SharedOperationContext,
+    type ToolExecutionContext,
+} from "./types"
 import type { HousekeepingEpisode } from "./episodes"
 import { housekeepingHistoryEntry } from "./episodes"
-import {
-    createHousekeepingRepository,
-    type HousekeepingEntry,
-} from "./repository"
+import { createHousekeepingRepository, type HousekeepingEntry } from "./repository"
 import type { CompressionReport, HousekeepingStaging } from "./staging"
 import { persistHousekeepingCommit } from "./commit"
 
@@ -46,8 +47,7 @@ function historyEntry(
 ): HousekeepingEpisode | undefined {
     return callId
         ? state.housekeepingHistory.find(
-              (episode) =>
-                  episode.entryCallId === callId && episode.entryMessageId === messageId,
+              (episode) => episode.entryCallId === callId && episode.entryMessageId === messageId,
           )
         : undefined
 }
@@ -145,7 +145,9 @@ export async function enterHousekeeping(
         const entryRef = await repository.persistEntry(toolContext.sessionID, entry)
         const staging: HousekeepingStaging = {
             entryEdits:
-                todos === undefined ? [] : [{ kind: "replace-todo-status", todos: structuredClone(todos) }],
+                todos === undefined
+                    ? []
+                    : [{ kind: "replace-todo-status", todos: structuredClone(todos) }],
             operations: [],
             compressionReport: { entries: [] },
         }
@@ -171,10 +173,7 @@ export async function enterHousekeeping(
         }
         const workspace = { reference, staging }
         candidateState.housekeeping = workspace
-        candidateState.housekeepingHistory = [
-            ...candidateState.housekeepingHistory,
-            episode,
-        ]
+        candidateState.housekeepingHistory = [...candidateState.housekeepingHistory, episode]
         await saveSessionStateStrict(candidateState, ctx.logger)
         ctx.state.messageIds = candidateState.messageIds
         ctx.state.housekeeping = workspace
@@ -305,9 +304,8 @@ export async function leaveHousekeeping(
                 })
             }
         }
-        const receipt = ctx.state.housekeepingHistory.find(
-            (item) => item.id === episode.id,
-        )?.completed?.receipt
+        const receipt = ctx.state.housekeepingHistory.find((item) => item.id === episode.id)
+            ?.completed?.receipt
         if (receipt === undefined)
             throw new Error("Housekeeping completion is missing its saved receipt.")
         return receipt

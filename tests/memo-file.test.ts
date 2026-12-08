@@ -11,7 +11,9 @@ test("buildMemoFile places the memo verbatim after the marker line", () => {
 })
 
 test("parseMemoFile returns everything after the marker line", () => {
-    const content = ["# instructions", "# more instructions", MEMO_MARKER, "line1", "line2"].join("\n")
+    const content = ["# instructions", "# more instructions", MEMO_MARKER, "line1", "line2"].join(
+        "\n",
+    )
 
     assert.equal(parseMemoFile(content), "line1\nline2")
 })

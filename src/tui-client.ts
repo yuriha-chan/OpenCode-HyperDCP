@@ -74,14 +74,16 @@ export function createV1TuiTransport(client: unknown): TuiTransport {
         },
         async readSessionMessages(sessionID: string): Promise<TuiMessageEntry[]> {
             const response = (await api.session.messages({ sessionID })) as
-                { data?: V1Message[] } | undefined
+                | { data?: V1Message[] }
+                | undefined
             const data = response?.data
             if (!Array.isArray(data)) return []
             return data.map((message) => mapV1Message(message))
         },
         async readSessionMessage(sessionID: string, messageID: string): Promise<TuiMessageEntry> {
             const response = (await api.session.message({ sessionID, messageID })) as
-                { data?: V1Message } | undefined
+                | { data?: V1Message }
+                | undefined
             const message = response?.data
             if (message === undefined) return { id: "", type: "" }
             return mapV1Message(message)

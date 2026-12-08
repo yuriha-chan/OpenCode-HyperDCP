@@ -7,7 +7,11 @@ import { Logger } from "../lib/logger"
 import { syncCompressionBlocks } from "../lib/messages/sync"
 import { createSessionState, type WithParts } from "../lib/state"
 import type { CompressionBlock } from "../lib/state/types"
-import { createPruneMessagesState, loadPruneMessagesState, serializePruneMessagesState } from "../lib/state/utils"
+import {
+    createPruneMessagesState,
+    loadPruneMessagesState,
+    serializePruneMessagesState,
+} from "../lib/state/utils"
 import type { PluginConfig } from "../lib/config"
 
 let sessionCounter = 0
@@ -261,10 +265,7 @@ test("applyCompressionState rejects when no selection message is on-chain", () =
     const state = createSessionState()
     state.prune.messages.activeMessageIds = ["msg-1"]
 
-    assert.throws(
-        () => applySelection(state, ["ghost-1", "ghost-2"]),
-        /active conversation branch/,
-    )
+    assert.throws(() => applySelection(state, ["ghost-1", "ghost-2"]), /active conversation branch/)
 })
 
 test("applyCompressionState keeps selection when activeMessageIds is empty", () => {
@@ -290,9 +291,7 @@ test("syncCompressionBlocks deactivates block with no on-chain coverage", () => 
     state.prune.messages.blocksById.set(1, block)
     state.prune.messages.activeBlockIds.add(1)
 
-    syncCompressionBlocks(state, new Logger(false), [
-        textMessage("msg-1", "assistant", sessionID),
-    ])
+    syncCompressionBlocks(state, new Logger(false), [textMessage("msg-1", "assistant", sessionID)])
 
     assert.equal(state.prune.messages.blocksById.get(1)?.active, false)
 })
@@ -309,9 +308,7 @@ test("syncCompressionBlocks keeps block with on-chain coverage active", () => {
     state.prune.messages.blocksById.set(1, block)
     state.prune.messages.activeBlockIds.add(1)
 
-    syncCompressionBlocks(state, new Logger(false), [
-        textMessage("msg-1", "assistant", sessionID),
-    ])
+    syncCompressionBlocks(state, new Logger(false), [textMessage("msg-1", "assistant", sessionID)])
 
     assert.equal(state.prune.messages.blocksById.get(1)?.active, true)
 })

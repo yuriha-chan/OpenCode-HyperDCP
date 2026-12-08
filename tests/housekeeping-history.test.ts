@@ -306,7 +306,10 @@ function referenceMatches(
     return positions
 }
 
-function referenceProject(messages: WithParts[], transactions: HousekeepingHistoryEntry[]): WithParts[] {
+function referenceProject(
+    messages: WithParts[],
+    transactions: HousekeepingHistoryEntry[],
+): WithParts[] {
     const points: Array<{ messageId: string; callId?: string; messageIndex: number }> = []
     const messageEnds: number[] = []
     messages.forEach((message, messageIndex) => {

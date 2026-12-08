@@ -56,9 +56,7 @@ async function readPersistedRoot(sessionID: string): Promise<Record<string, unkn
 function isSemanticRef(value: unknown, kind: string): boolean {
     if (typeof value !== "object" || value === null) return false
     const reference = value as { kind?: unknown; id?: unknown }
-    return (
-        reference.kind === kind && typeof reference.id === "string" && reference.id.length > 0
-    )
+    return reference.kind === kind && typeof reference.id === "string" && reference.id.length > 0
 }
 
 function assertNoReleasedTransactionFields(root: Record<string, unknown>): void {
@@ -80,7 +78,10 @@ function assertSemanticReferences(root: Record<string, unknown>): void {
         const entry = (reference as { entry?: unknown }).entry
         const checkpoint = (reference as { checkpoint?: unknown }).checkpoint
         assert.ok(isSemanticRef(entry, "entry"), "expected a semantic entry reference")
-        assert.ok(isSemanticRef(checkpoint, "checkpoint"), "expected a semantic checkpoint reference")
+        assert.ok(
+            isSemanticRef(checkpoint, "checkpoint"),
+            "expected a semantic checkpoint reference",
+        )
     }
     for (const episode of history) {
         const completed = (episode as { completed?: { application?: unknown } }).completed
@@ -223,7 +224,10 @@ for (const scenario of ["active", "completed"] as const) {
         await assertVersions()
         if (scenario === "active") {
             assert.equal(h.ctx.state.prune.messages.blocksById.size, 0)
-            assert.doesNotMatch(visibleText(await h.render()), /\[Compressed conversation section\]\nRewritten parser findings\./)
+            assert.doesNotMatch(
+                visibleText(await h.render()),
+                /\[Compressed conversation section\]\nRewritten parser findings\./,
+            )
             await h.leave()
         }
         const block = h.ctx.state.prune.messages.blocksById.get(1)!
@@ -232,11 +236,19 @@ for (const scenario of ["active", "completed"] as const) {
             "Original parser findings. Added detail.",
             "Rewritten parser findings.",
         ])
-        assert.deepEqual(block.effectiveMessageIds, ["source-1", "source-2", "source-3", "source-4"])
+        assert.deepEqual(block.effectiveMessageIds, [
+            "source-1",
+            "source-2",
+            "source-3",
+            "source-4",
+        ])
         const committedTokens = h.ctx.state.stats.totalPruneTokens
         assert.ok(committedTokens > 0)
         const completedHistory = structuredClone(h.history)
-        assert.match(visibleText(await h.render()), /\[Compressed conversation section\]\nRewritten parser findings\./)
+        assert.match(
+            visibleText(await h.render()),
+            /\[Compressed conversation section\]\nRewritten parser findings\./,
+        )
         await h.restart()
         await assertVersions()
         assert.equal(h.ctx.state.stats.totalPruneTokens, committedTokens)
@@ -246,15 +258,25 @@ for (const scenario of ["active", "completed"] as const) {
         assert.equal(h.ctx.state.prune.messages.blocksById.size, 0)
         assert.equal(h.ctx.state.stats.totalPruneTokens, 0)
         await assertVersions()
-        assert.doesNotMatch(visibleText(await h.render()), /\[Compressed conversation section\]\nRewritten parser findings\./)
+        assert.doesNotMatch(
+            visibleText(await h.render()),
+            /\[Compressed conversation section\]\nRewritten parser findings\./,
+        )
 
         h.setHistory(completedHistory)
         await h.render()
         assert.equal(h.ctx.state.stats.totalPruneTokens, committedTokens)
-        assert.deepEqual(h.ctx.state.prune.messages.blocksById.get(1)!.effectiveMessageIds,
-            ["source-1", "source-2", "source-3", "source-4"])
+        assert.deepEqual(h.ctx.state.prune.messages.blocksById.get(1)!.effectiveMessageIds, [
+            "source-1",
+            "source-2",
+            "source-3",
+            "source-4",
+        ])
         await assertVersions()
-        assert.match(visibleText(await h.render()), /\[Compressed conversation section\]\nRewritten parser findings\./)
+        assert.match(
+            visibleText(await h.render()),
+            /\[Compressed conversation section\]\nRewritten parser findings\./,
+        )
         h.assertSessionReads()
     })
 }

@@ -1,5 +1,11 @@
 /** @jsxImportSource @opentui/solid */
-import { SyntaxStyle, TextAttributes, type CliRenderer, type ScrollBoxRenderable, type TextNodeOptions } from "@opentui/core"
+import {
+    SyntaxStyle,
+    TextAttributes,
+    type CliRenderer,
+    type ScrollBoxRenderable,
+    type TextNodeOptions,
+} from "@opentui/core"
 import type { TuiPlugin, TuiPluginModule } from "@opencode-ai/plugin/tui"
 import type { Plugin as TuiPluginV2 } from "@opencode/plugin/tui"
 import type { KeymapCommand, Route } from "@opencode/plugin/tui/context"
@@ -42,7 +48,10 @@ interface DcpUi {
     openSession(sessionID?: string): void
     enterMode(mode: string): () => void
     notify(input: { variant: "info" | "success" | "warning" | "error"; message: string }): void
-    chooseBlock(options: { title: string; value: number; description: string }[], onSelect: (id: number) => void): void
+    chooseBlock(
+        options: { title: string; value: number; description: string }[],
+        onSelect: (id: number) => void,
+    ): void
     suspendRenderer(): void | Promise<void>
     resumeRenderer(): void | Promise<void>
     sendEditCommand(sessionID: string, argumentsText: string): Promise<unknown>
@@ -54,24 +63,30 @@ interface DcpUi {
 
 function createDocumentStyle(renderer: CliRenderer) {
     // v1's style factory ignores the owner argument; v2 requires its renderer's native scene.
-    const style = SyntaxStyle.fromStyles({
-        "markup.heading": { fg: "#56d4e8", bold: true },
-        "markup.heading.1": { fg: "#56d4e8", bold: true },
-        "markup.heading.2": { fg: "#e8c768", bold: true },
-        "markup.heading.3": { fg: "#8bd49c", bold: true },
-        "markup.heading.4": { fg: "#8bd49c", bold: true },
-        "markup.heading.5": { fg: "#8bd49c", bold: true },
-        "markup.heading.6": { fg: "#8bd49c", bold: true },
-        "markup.strong": { bold: true },
-        "markup.italic": { italic: true },
-        "markup.raw": { fg: "#e8c768" },
-        "markup.link": { fg: "#56d4e8", underline: true },
-    }, renderer.nativeScene)
+    const style = SyntaxStyle.fromStyles(
+        {
+            "markup.heading": { fg: "#56d4e8", bold: true },
+            "markup.heading.1": { fg: "#56d4e8", bold: true },
+            "markup.heading.2": { fg: "#e8c768", bold: true },
+            "markup.heading.3": { fg: "#8bd49c", bold: true },
+            "markup.heading.4": { fg: "#8bd49c", bold: true },
+            "markup.heading.5": { fg: "#8bd49c", bold: true },
+            "markup.heading.6": { fg: "#8bd49c", bold: true },
+            "markup.strong": { bold: true },
+            "markup.italic": { italic: true },
+            "markup.raw": { fg: "#e8c768" },
+            "markup.link": { fg: "#56d4e8", underline: true },
+        },
+        renderer.nativeScene,
+    )
     return {
         style,
         dispose() {
             if (typeof renderer.idle === "function") {
-                void renderer.idle().then(() => style.destroy(), () => style.destroy())
+                void renderer.idle().then(
+                    () => style.destroy(),
+                    () => style.destroy(),
+                )
             } else style.destroy()
         },
     }
@@ -89,7 +104,13 @@ const DocumentBody = (props: { ui: DcpUi; content: string }) => (
 )
 
 function isDcpPage(name: string): name is DcpPage {
-    return name === "dcp-blocks" || name === "dcp-block" || name === "dcp-messages" || name === "dcp-memo" || name === "dcp-skills"
+    return (
+        name === "dcp-blocks" ||
+        name === "dcp-block" ||
+        name === "dcp-messages" ||
+        name === "dcp-memo" ||
+        name === "dcp-skills"
+    )
 }
 
 function formatError(error: unknown): string {
@@ -166,7 +187,9 @@ function goBack(ui: DcpUi, target: DcpPage | "home", params?: Record<string, unk
 
 async function editBlockSummary(ui: DcpUi, sessionID: string, blockId: number): Promise<void> {
     await ui.cache.refreshCommitted(sessionID)
-    const block = ui.cache.get(sessionID).state.blocks.find((candidate) => candidate.blockId === blockId)
+    const block = ui.cache
+        .get(sessionID)
+        .state.blocks.find((candidate) => candidate.blockId === blockId)
     if (!block) {
         ui.notify({ variant: "error", message: `Block b${blockId} not found` })
         return
@@ -301,8 +324,20 @@ const BlockList = (props: { ui: DcpUi; session_id: string }) => {
             </text>
             <Show when={!collapsed()}>
                 <text fg={skin.muted}>
-                    <b style={{ fg: skin.text } satisfies TextNodeOptions}>{blocks().length}</b> block{blocks().length !== 1 ? "s" : ""}
-                    {blocks().length > 0 ? <> — {tokenLabel(totalRaw())} → <b style={{ fg: skin.text } satisfies TextNodeOptions}>{tokenLabel(totalSummary())}</b> (est.)</> : ""}
+                    <b style={{ fg: skin.text } satisfies TextNodeOptions}>{blocks().length}</b>{" "}
+                    block{blocks().length !== 1 ? "s" : ""}
+                    {blocks().length > 0 ? (
+                        <>
+                            {" "}
+                            — {tokenLabel(totalRaw())} →{" "}
+                            <b style={{ fg: skin.text } satisfies TextNodeOptions}>
+                                {tokenLabel(totalSummary())}
+                            </b>{" "}
+                            (est.)
+                        </>
+                    ) : (
+                        ""
+                    )}
                 </text>
                 <Show when={blocks().length === 0}>
                     <text fg={skin.muted}>No compression blocks yet</text>
@@ -314,23 +349,49 @@ const BlockList = (props: { ui: DcpUi; session_id: string }) => {
                             return (
                                 <box flexDirection="row" gap={1} justifyContent="space-between">
                                     <box flexDirection="row" gap={1}>
-                                        <text fg={ (block.active && !isEmpty(block)) ? skin.compressed : isEmpty(block) ? skin.pruned : skin.decompressed}>
-                                            { isEmpty(block) ? `b${String(block.blockId).padEnd(3)}` : (<b>b{String(block.blockId).padEnd(3)}</b>) }
+                                        <text
+                                            fg={
+                                                block.active && !isEmpty(block)
+                                                    ? skin.compressed
+                                                    : isEmpty(block)
+                                                      ? skin.pruned
+                                                      : skin.decompressed
+                                            }
+                                        >
+                                            {isEmpty(block) ? (
+                                                `b${String(block.blockId).padEnd(3)}`
+                                            ) : (
+                                                <b>b{String(block.blockId).padEnd(3)}</b>
+                                            )}
                                         </text>
                                         <text fg={skin.muted}>
-                                            {tokenLabel(block.compressedTokens)}→{tokenLabel(block.summaryTokens)} {mode !== "range" ? `${mode[0]}:` : ""}{block.startId}-{block.endId}
+                                            {tokenLabel(block.compressedTokens)}→
+                                            {tokenLabel(block.summaryTokens)}{" "}
+                                            {mode !== "range" ? `${mode[0]}:` : ""}
+                                            {block.startId}-{block.endId}
                                         </text>
                                     </box>
-                                    {block.topic ? <text fg={skin.muted}>{truncateText(block.topic, 10)}</text> : null}
-                                </box>)
+                                    {block.topic ? (
+                                        <text fg={skin.muted}>{truncateText(block.topic, 10)}</text>
+                                    ) : null}
+                                </box>
+                            )
                         }}
                     </For>
                 </Show>
             </Show>
             <box flexDirection="row" gap={1}>
-                <text fg={skin.panel} bg={skin.text} attributes={TextAttributes.BOLD} onMouseDown={() => {
-                    props.ui.openPage("dcp-messages", { sessionID: props.session_id })
-                }}> Messages </text>
+                <text
+                    fg={skin.panel}
+                    bg={skin.text}
+                    attributes={TextAttributes.BOLD}
+                    onMouseDown={() => {
+                        props.ui.openPage("dcp-messages", { sessionID: props.session_id })
+                    }}
+                >
+                    {" "}
+                    Messages{" "}
+                </text>
             </box>
         </box>
     )
@@ -338,16 +399,30 @@ const BlockList = (props: { ui: DcpUi; session_id: string }) => {
 
 // --- Basic page wrapper ---
 
-function PageHeader(props: { ui: DcpUi; title: string; backTarget?: DcpPage | "home"; backParams?: Record<string, unknown>; fixed?: boolean }) {
+function PageHeader(props: {
+    ui: DcpUi
+    title: string
+    backTarget?: DcpPage | "home"
+    backParams?: Record<string, unknown>
+    fixed?: boolean
+}) {
     const skin = props.ui.colors()
-    const backLabel = !props.backTarget || props.backTarget === "home" ? "Session" : props.backTarget === "dcp-blocks" ? "Blocks" : "Back"
+    const backLabel =
+        !props.backTarget || props.backTarget === "home"
+            ? "Session"
+            : props.backTarget === "dcp-blocks"
+              ? "Blocks"
+              : "Back"
     const backHint = backLabel === "Back" ? "" : commandKeyHint("dcp-tui.back")
     const backText = backHint ? `${backLabel} ${backHint}` : backLabel
 
     return (
         <box flexDirection="row" gap={1} flexShrink={props.fixed ? 0 : undefined}>
             <box onMouseDown={() => goBack(props.ui, props.backTarget ?? "home", props.backParams)}>
-                <text fg={skin.panel} bg={skin.text} attributes={TextAttributes.BOLD}> ← {backText} </text>
+                <text fg={skin.panel} bg={skin.text} attributes={TextAttributes.BOLD}>
+                    {" "}
+                    ← {backText}{" "}
+                </text>
             </box>
             <text>
                 <b>{props.title}</b>
@@ -356,13 +431,34 @@ function PageHeader(props: { ui: DcpUi; title: string; backTarget?: DcpPage | "h
     )
 }
 
-function PageShell(props: { ui: DcpUi; title: string; children: any; backTarget?: DcpPage | "home"; backParams?: Record<string, unknown>; fill?: boolean }) {
+function PageShell(props: {
+    ui: DcpUi
+    title: string
+    children: any
+    backTarget?: DcpPage | "home"
+    backParams?: Record<string, unknown>
+    fill?: boolean
+}) {
     const skin = props.ui.colors()
 
     return (
-        <box flexDirection="column" gap={1} padding={1} flexGrow={props.fill ? 1 : undefined} minHeight={props.fill ? 0 : undefined}>
-            <PageHeader ui={props.ui} title={props.title} backTarget={props.backTarget} backParams={props.backParams} fixed={props.fill} />
-            <text fg={skin.muted} flexShrink={props.fill ? 0 : undefined}>{"─".repeat(40)}</text>
+        <box
+            flexDirection="column"
+            gap={1}
+            padding={1}
+            flexGrow={props.fill ? 1 : undefined}
+            minHeight={props.fill ? 0 : undefined}
+        >
+            <PageHeader
+                ui={props.ui}
+                title={props.title}
+                backTarget={props.backTarget}
+                backParams={props.backParams}
+                fixed={props.fill}
+            />
+            <text fg={skin.muted} flexShrink={props.fill ? 0 : undefined}>
+                {"─".repeat(40)}
+            </text>
             {props.children}
         </box>
     )
@@ -385,20 +481,32 @@ const BlocksDetail = (props: { ui: DcpUi; params?: Record<string, unknown> }) =>
     return (
         <PageShell ui={props.ui} title="DCP Blocks">
             <Show when={sessionID()} fallback={<text fg={skin.muted}>No active session</text>}>
-                <Show when={blocks().length > 0} fallback={
-                    <>
-                        <text fg={skin.muted}>No compression blocks yet</text>
-                        <Show when={stats()}>
-                            <text fg={skin.muted}>All time: saved {tokenLabelPrecise(stats()!.totalPruneTokens)} across {stats()!.totalMessagesPruned} messages / {stats()!.totalToolsPruned} tools</text>
-                        </Show>
-                    </>
-                }>
+                <Show
+                    when={blocks().length > 0}
+                    fallback={
+                        <>
+                            <text fg={skin.muted}>No compression blocks yet</text>
+                            <Show when={stats()}>
+                                <text fg={skin.muted}>
+                                    All time: saved {tokenLabelPrecise(stats()!.totalPruneTokens)}{" "}
+                                    across {stats()!.totalMessagesPruned} messages /{" "}
+                                    {stats()!.totalToolsPruned} tools
+                                </text>
+                            </Show>
+                        </>
+                    }
+                >
                     <box flexDirection="row" gap={1}>
                         <text fg={skin.muted}>
-                            {blocks().length} block{blocks().length !== 1 ? "s" : ""} — {tokenLabelPrecise(totalRaw())} raw → {tokenLabelPrecise(totalSummary())} summary
+                            {blocks().length} block{blocks().length !== 1 ? "s" : ""} —{" "}
+                            {tokenLabelPrecise(totalRaw())} raw →{" "}
+                            {tokenLabelPrecise(totalSummary())} summary
                         </text>
                         <Show when={stats()}>
-                            <text fg={skin.muted}> | saved {tokenLabelPrecise(stats()!.totalPruneTokens)}</text>
+                            <text fg={skin.muted}>
+                                {" "}
+                                | saved {tokenLabelPrecise(stats()!.totalPruneTokens)}
+                            </text>
                         </Show>
                     </box>
                     <text fg={skin.muted}>{"─".repeat(40)}</text>
@@ -406,17 +514,36 @@ const BlocksDetail = (props: { ui: DcpUi; params?: Record<string, unknown> }) =>
                         {(block) => {
                             const mode = block.mode ?? "range"
                             const topic = block.topic || null
-                            const clr = block.active && !isEmpty(block) ? skin.compressed : isEmpty(block) ? skin.pruned : skin.decompressed
+                            const clr =
+                                block.active && !isEmpty(block)
+                                    ? skin.compressed
+                                    : isEmpty(block)
+                                      ? skin.pruned
+                                      : skin.decompressed
                             return (
-                                <box flexDirection="row" gap={1} onMouseDown={() => {
-                                    props.ui.log?.(`blocks: navigate to dcp-block blockId=${block.blockId}`)
-                                    const id = sessionID()
-                                    if (!id) return
-                                    props.ui.openPage("dcp-block", { sessionID: id, blockId: block.blockId })
-                                }}>
-                                    <text fg={clr} attributes={TextAttributes.BOLD}>b{String(block.blockId).padEnd(3)}</text>
+                                <box
+                                    flexDirection="row"
+                                    gap={1}
+                                    onMouseDown={() => {
+                                        props.ui.log?.(
+                                            `blocks: navigate to dcp-block blockId=${block.blockId}`,
+                                        )
+                                        const id = sessionID()
+                                        if (!id) return
+                                        props.ui.openPage("dcp-block", {
+                                            sessionID: id,
+                                            blockId: block.blockId,
+                                        })
+                                    }}
+                                >
+                                    <text fg={clr} attributes={TextAttributes.BOLD}>
+                                        b{String(block.blockId).padEnd(3)}
+                                    </text>
                                     <text fg={skin.muted}>
-                                        ({tokenLabelPrecise(block.compressedTokens).padStart(5)}→{tokenLabelPrecise(block.summaryTokens).padStart(5)}) {mode.padEnd(7)} {statusLabel(block).padEnd(12)} {block.startId}→{block.endId}
+                                        ({tokenLabelPrecise(block.compressedTokens).padStart(5)}→
+                                        {tokenLabelPrecise(block.summaryTokens).padStart(5)}){" "}
+                                        {mode.padEnd(7)} {statusLabel(block).padEnd(12)}{" "}
+                                        {block.startId}→{block.endId}
                                         {topic ? <b> | {topic}</b> : ""}
                                     </text>
                                 </box>
@@ -440,17 +567,24 @@ const SkillsDetail = (props: { ui: DcpUi; params?: Record<string, unknown> }) =>
     return (
         <PageShell ui={props.ui} title="DCP Skills" fill>
             <Show when={sessionID()} fallback={<text fg={skin.muted}>No active session</text>}>
-                <Show when={skills().length > 0} fallback={<text fg={skin.muted}>No loaded skills</text>}>
+                <Show
+                    when={skills().length > 0}
+                    fallback={<text fg={skin.muted}>No loaded skills</text>}
+                >
                     <scrollbox flexGrow={1} flexBasis={0} minHeight={0}>
                         <box flexDirection="column" flexShrink={0} gap={1}>
-                            <For each={skills()}>{(skill) => (
-                                <box flexDirection="column" flexShrink={0}>
-                                    <text fg={skin.text}><b>{skill.name}</b> — {skill.status}</text>
-                                    <Show when={skill.title && skill.title !== skill.name}>
-                                        <text fg={skin.muted}>{skill.title}</text>
-                                    </Show>
-                                </box>
-                            )}</For>
+                            <For each={skills()}>
+                                {(skill) => (
+                                    <box flexDirection="column" flexShrink={0}>
+                                        <text fg={skin.text}>
+                                            <b>{skill.name}</b> — {skill.status}
+                                        </text>
+                                        <Show when={skill.title && skill.title !== skill.name}>
+                                            <text fg={skin.muted}>{skill.title}</text>
+                                        </Show>
+                                    </box>
+                                )}
+                            </For>
                         </box>
                     </scrollbox>
                 </Show>
@@ -470,7 +604,9 @@ const BlockDetail = (props: { ui: DcpUi; params?: Record<string, unknown> }) => 
     const snapshot = useSessionSnapshot(props.ui, sessionID)
     const block = createMemo(() => {
         const id = blockId()
-        return id === undefined ? null : snapshot().state.blocks.find((candidate) => candidate.blockId === id) ?? null
+        return id === undefined
+            ? null
+            : (snapshot().state.blocks.find((candidate) => candidate.blockId === id) ?? null)
     })
     const [selectedVersion, setSelectedVersion] = createSignal<number | null>(null)
     let routeKey = `${sessionID() ?? ""}:${blockId() ?? ""}`
@@ -497,7 +633,10 @@ const BlockDetail = (props: { ui: DcpUi; params?: Record<string, unknown> }) => 
             fill
         >
             <Show when={sessionID()} fallback={<text fg={skin.muted}>No active session</text>}>
-                <Show when={readCurrent()} fallback={<text fg={skin.muted}>Block b{blockId()} not found</text>}>
+                <Show
+                    when={readCurrent()}
+                    fallback={<text fg={skin.muted}>Block b{blockId()} not found</text>}
+                >
                     {(() => {
                         const b = () => readCurrent()!
                         const mode = () => b().mode ?? "range"
@@ -537,11 +676,16 @@ const BlockDetail = (props: { ui: DcpUi; params?: Record<string, unknown> }) => 
                             }
                             if (action === "up") box.scrollBy(-1)
                             else if (action === "down") box.scrollBy(1)
-                            else box.scrollBy((action === "pageup" ? -1 : 1) * Math.max(1, viewportHeight(box) - 1))
+                            else
+                                box.scrollBy(
+                                    (action === "pageup" ? -1 : 1) *
+                                        Math.max(1, viewportHeight(box) - 1),
+                                )
                         }
                         props.ui.blockScroll = handleBlockScroll
                         onCleanup(() => {
-                            if (props.ui.blockScroll === handleBlockScroll) props.ui.blockScroll = undefined
+                            if (props.ui.blockScroll === handleBlockScroll)
+                                props.ui.blockScroll = undefined
                         })
                         createEffect(() => {
                             versionText(shownVersion())
@@ -552,7 +696,11 @@ const BlockDetail = (props: { ui: DcpUi; params?: Record<string, unknown> }) => 
                         })
                         return (
                             <>
-                                <text fg={skin.text} flexShrink={0}><b>b{b().blockId} — {b().topic || "(no topic)"}</b></text>
+                                <text fg={skin.text} flexShrink={0}>
+                                    <b>
+                                        b{b().blockId} — {b().topic || "(no topic)"}
+                                    </b>
+                                </text>
                                 <box flexDirection="row" gap={1} flexShrink={0}>
                                     <text fg={skin.muted}>Versions:</text>
                                     <For each={Array.from({ length: versionCount() }, (_, i) => i)}>
@@ -564,8 +712,21 @@ const BlockDetail = (props: { ui: DcpUi; params?: Record<string, unknown> }) => 
                                                     fg={isShown() ? skin.text : skin.muted}
                                                     onMouseDown={() => setSelectedVersion(idx)}
                                                 >
-                                                    <Show when={isShown()} fallback={<>{`${isActive() ? "*" : ""}v${idx}`}</>}>
-                                                        <b style={{ attributes: TextAttributes.BOLD | TextAttributes.INVERSE } satisfies TextNodeOptions}>{`[${isActive() ? "*" : ""}v${idx}]`}</b>
+                                                    <Show
+                                                        when={isShown()}
+                                                        fallback={
+                                                            <>{`${isActive() ? "*" : ""}v${idx}`}</>
+                                                        }
+                                                    >
+                                                        <b
+                                                            style={
+                                                                {
+                                                                    attributes:
+                                                                        TextAttributes.BOLD |
+                                                                        TextAttributes.INVERSE,
+                                                                } satisfies TextNodeOptions
+                                                            }
+                                                        >{`[${isActive() ? "*" : ""}v${idx}]`}</b>
                                                     </Show>
                                                 </text>
                                             )
@@ -573,13 +734,21 @@ const BlockDetail = (props: { ui: DcpUi; params?: Record<string, unknown> }) => 
                                     </For>
                                 </box>
                                 <text fg={skin.muted} flexShrink={0}>
-                                    {b().startId}→{b().endId} | {mode()} | {statusLabel(b())} | {tokenLabelPrecise(b().compressedTokens)}→{tokenLabelPrecise(b().summaryTokens)}
+                                    {b().startId}→{b().endId} | {mode()} | {statusLabel(b())} |{" "}
+                                    {tokenLabelPrecise(b().compressedTokens)}→
+                                    {tokenLabelPrecise(b().summaryTokens)}
                                     {b().durationMs ? ` | ${b().durationMs}ms` : ""}
-                                    {b().parentBlockIds.length > 0 ? ` | parents: b${b().parentBlockIds.join(" b")}` : ""}
-                                    {b().includedBlockIds.length > 0 ? ` | includes: b${b().includedBlockIds.join(" b")}` : ""}
+                                    {b().parentBlockIds.length > 0
+                                        ? ` | parents: b${b().parentBlockIds.join(" b")}`
+                                        : ""}
+                                    {b().includedBlockIds.length > 0
+                                        ? ` | includes: b${b().includedBlockIds.join(" b")}`
+                                        : ""}
                                     {b().batchTopic ? ` | batch: ${b().batchTopic}` : ""}
                                 </text>
-                                <text fg={skin.muted} flexShrink={0}>{"─".repeat(40)}</text>
+                                <text fg={skin.muted} flexShrink={0}>
+                                    {"─".repeat(40)}
+                                </text>
                                 <scrollbox
                                     ref={(box: ScrollBoxRenderable) => {
                                         scroll = box
@@ -589,7 +758,10 @@ const BlockDetail = (props: { ui: DcpUi; params?: Record<string, unknown> }) => 
                                     verticalScrollbarOptions={{
                                         paddingLeft: 1,
                                         visible: barVisible(),
-                                        trackOptions: { backgroundColor: skin.panel, foregroundColor: skin.muted },
+                                        trackOptions: {
+                                            backgroundColor: skin.panel,
+                                            foregroundColor: skin.muted,
+                                        },
                                     }}
                                     flexGrow={1}
                                     flexBasis={0}
@@ -597,7 +769,10 @@ const BlockDetail = (props: { ui: DcpUi; params?: Record<string, unknown> }) => 
                                     minHeight={0}
                                 >
                                     <box flexShrink={0}>
-                                        <DocumentBody ui={props.ui} content={versionText(shownVersion())} />
+                                        <DocumentBody
+                                            ui={props.ui}
+                                            content={versionText(shownVersion())}
+                                        />
                                     </box>
                                 </scrollbox>
                             </>
@@ -605,7 +780,11 @@ const BlockDetail = (props: { ui: DcpUi; params?: Record<string, unknown> }) => 
                     })()}
                 </Show>
                 <box flexShrink={0} onMouseDown={() => editCurrentBlock(props.ui)}>
-                    <text fg={skin.panel} bg={skin.text} attributes={TextAttributes.BOLD}>{` Edit ${commandKeyHint("dcp-tui.edit")} `}</text>
+                    <text
+                        fg={skin.panel}
+                        bg={skin.text}
+                        attributes={TextAttributes.BOLD}
+                    >{` Edit ${commandKeyHint("dcp-tui.edit")} `}</text>
                 </box>
             </Show>
         </PageShell>
@@ -672,9 +851,16 @@ const MessagesDetail = (props: { ui: DcpUi; params?: Record<string, unknown> }) 
     const dcpByRawId = createMemo(() => new Map(dcpMessages().map((m) => [m.rawId, m])))
 
     // Build merged display entries (newest first)
-    const allEntries = createMemo<Array<{
-        rawId: string; ref: string; tokenCount: number; activeBlockIds: number[]; role: string; preview: string
-    }>>(() => {
+    const allEntries = createMemo<
+        Array<{
+            rawId: string
+            ref: string
+            tokenCount: number
+            activeBlockIds: number[]
+            role: string
+            preview: string
+        }>
+    >(() => {
         const sdkMessages = snapshot().messages
         if (sdkMessages.length > 0) {
             return [...sdkMessages].reverse().map((msg) => {
@@ -698,7 +884,9 @@ const MessagesDetail = (props: { ui: DcpUi; params?: Record<string, unknown> }) 
 
     const totalMessages = createMemo(() => allEntries().length)
     const totalPages = createMemo(() => Math.max(1, Math.ceil(totalMessages() / PAGE_SIZE)))
-    const pageEntries = createMemo(() => allEntries().slice(page() * PAGE_SIZE, (page() + 1) * PAGE_SIZE))
+    const pageEntries = createMemo(() =>
+        allEntries().slice(page() * PAGE_SIZE, (page() + 1) * PAGE_SIZE),
+    )
     createEffect(() => {
         const current = page()
         const clamped = clampMessagePage(current, totalMessages(), PAGE_SIZE)
@@ -723,7 +911,9 @@ const MessagesDetail = (props: { ui: DcpUi; params?: Record<string, unknown> }) 
                 <box flexDirection="row" gap={1}>
                     <text fg={skin.muted}>
                         {totalMessages()} messages — page {page() + 1}/{totalPages()}
-                        {dcpMessages().length > totalMessages() ? ` (${dcpMessages().length} tracked)` : ""}
+                        {dcpMessages().length > totalMessages()
+                            ? ` (${dcpMessages().length} tracked)`
+                            : ""}
                     </text>
                 </box>
                 <text fg={skin.muted}>{"─".repeat(40)}</text>
@@ -737,7 +927,9 @@ const MessagesDetail = (props: { ui: DcpUi; params?: Record<string, unknown> }) 
                         return (
                             <box flexDirection="row" gap={1}>
                                 <text fg={isCompressed ? skin.compressed : skin.text}>
-                                    {entry.ref} {isCompressed ? "C" : "-"} {String(entry.role).padStart(4)} {tokenLabel(entry.tokenCount).padStart(6)} {entry.preview}
+                                    {entry.ref} {isCompressed ? "C" : "-"}{" "}
+                                    {String(entry.role).padStart(4)}{" "}
+                                    {tokenLabel(entry.tokenCount).padStart(6)} {entry.preview}
                                 </text>
                             </box>
                         )
@@ -748,15 +940,25 @@ const MessagesDetail = (props: { ui: DcpUi; params?: Record<string, unknown> }) 
                         <text fg={skin.muted}>{"─".repeat(40)}</text>
                         <box flexDirection="row" gap={1} alignItems="center">
                             {page() > 0 ? (
-                                    <box onMouseDown={() => navTo(page() - 1)}>
-                                        <text fg={skin.panel} bg={skin.text} attributes={TextAttributes.BOLD}>{` ← Newer ${newerHint} `}</text>
-                                    </box>
-                                ) : null}
-                                <text fg={skin.muted}>Page {page() + 1} of {totalPages()}</text>
-                                {page() < totalPages() - 1 ? (
-                                    <box onMouseDown={() => navTo(page() + 1)}>
-                                        <text fg={skin.panel} bg={skin.text} attributes={TextAttributes.BOLD}>{` Older → ${olderHint} `}</text>
-                                    </box>
+                                <box onMouseDown={() => navTo(page() - 1)}>
+                                    <text
+                                        fg={skin.panel}
+                                        bg={skin.text}
+                                        attributes={TextAttributes.BOLD}
+                                    >{` ← Newer ${newerHint} `}</text>
+                                </box>
+                            ) : null}
+                            <text fg={skin.muted}>
+                                Page {page() + 1} of {totalPages()}
+                            </text>
+                            {page() < totalPages() - 1 ? (
+                                <box onMouseDown={() => navTo(page() + 1)}>
+                                    <text
+                                        fg={skin.panel}
+                                        bg={skin.text}
+                                        attributes={TextAttributes.BOLD}
+                                    >{` Older → ${olderHint} `}</text>
+                                </box>
                             ) : null}
                         </box>
                     </>
@@ -785,7 +987,11 @@ const MemoDetail = (props: { ui: DcpUi; params?: Record<string, unknown> }) => {
                     <DocumentBody ui={props.ui} content={memo()!} />
                 </Show>
                 <box onMouseDown={() => editCurrentMemo(props.ui)}>
-                    <text fg={skin.panel} bg={skin.text} attributes={TextAttributes.BOLD}>{` Edit ${commandKeyHint("dcp-tui.edit-memo")} `}</text>
+                    <text
+                        fg={skin.panel}
+                        bg={skin.text}
+                        attributes={TextAttributes.BOLD}
+                    >{` Edit ${commandKeyHint("dcp-tui.edit-memo")} `}</text>
                 </box>
             </Show>
         </PageShell>
@@ -848,9 +1054,11 @@ function olderMessagesPage(ui: DcpUi): void {
     ui.messagesNav?.(1)
 }
 
-const scrollBlock = (action: BlockScrollAction) => (ui: DcpUi): void => {
-    ui.blockScroll?.(action)
-}
+const scrollBlock =
+    (action: BlockScrollAction) =>
+    (ui: DcpUi): void => {
+        ui.blockScroll?.(action)
+    }
 
 function backToSession(ui: DcpUi): void {
     const current = ui.current()
@@ -882,17 +1090,98 @@ const DCP_COMMANDS: DcpCommandDescriptor[] = [
     { id: "dcp-tui.messages", title: "DCP Messages", run: openMessages, palette: true },
     { id: "dcp-tui.memo", title: "DCP Memo", run: openMemo, palette: true },
     { id: "dcp-tui.skills", title: "DCP Skills", run: openSkills, palette: true },
-    { id: "dcp-tui.edit", title: "DCP Edit Block Summary", run: editCurrentBlock, palette: true, modes: [DCP_BLOCK_MODE], bind: "e", bindDesc: "Edit summary" },
-    { id: "dcp-tui.edit-memo", title: "DCP Edit Memo", run: editCurrentMemo, palette: true, modes: [DCP_MEMO_MODE], bind: "e", bindDesc: "Edit memo" },
-    { id: "dcp-tui.newer", title: "DCP Messages: Newer page", run: newerMessagesPage, modes: [DCP_MESSAGES_MODE], bind: "<", bindDesc: "Newer page" },
-    { id: "dcp-tui.older", title: "DCP Messages: Older page", run: olderMessagesPage, modes: [DCP_MESSAGES_MODE], bind: ">", bindDesc: "Older page" },
-    { id: "dcp-tui.block-up", title: "DCP Block: Scroll up", run: scrollBlock("up"), modes: [DCP_BLOCK_MODE], bind: "up", bindDesc: "Scroll up" },
-    { id: "dcp-tui.block-down", title: "DCP Block: Scroll down", run: scrollBlock("down"), modes: [DCP_BLOCK_MODE], bind: "down", bindDesc: "Scroll down" },
-    { id: "dcp-tui.block-page-up", title: "DCP Block: Previous page", run: scrollBlock("pageup"), modes: [DCP_BLOCK_MODE], bind: "pageup", bindDesc: "Previous page" },
-    { id: "dcp-tui.block-page-down", title: "DCP Block: Next page", run: scrollBlock("pagedown"), modes: [DCP_BLOCK_MODE], bind: "pagedown", bindDesc: "Next page" },
-    { id: "dcp-tui.block-home", title: "DCP Block: Scroll to top", run: scrollBlock("home"), modes: [DCP_BLOCK_MODE], bind: "home", bindDesc: "Scroll to top" },
-    { id: "dcp-tui.block-end", title: "DCP Block: Scroll to bottom", run: scrollBlock("end"), modes: [DCP_BLOCK_MODE], bind: "end", bindDesc: "Scroll to bottom" },
-    { id: "dcp-tui.back", title: "Go back to session", run: backToSession, configurable: true, modes: [DCP_MODE, DCP_BLOCK_MODE, DCP_MESSAGES_MODE, DCP_MEMO_MODE], bind: "escape", bindDesc: "Back", bindingScope: "always" },
+    {
+        id: "dcp-tui.edit",
+        title: "DCP Edit Block Summary",
+        run: editCurrentBlock,
+        palette: true,
+        modes: [DCP_BLOCK_MODE],
+        bind: "e",
+        bindDesc: "Edit summary",
+    },
+    {
+        id: "dcp-tui.edit-memo",
+        title: "DCP Edit Memo",
+        run: editCurrentMemo,
+        palette: true,
+        modes: [DCP_MEMO_MODE],
+        bind: "e",
+        bindDesc: "Edit memo",
+    },
+    {
+        id: "dcp-tui.newer",
+        title: "DCP Messages: Newer page",
+        run: newerMessagesPage,
+        modes: [DCP_MESSAGES_MODE],
+        bind: "<",
+        bindDesc: "Newer page",
+    },
+    {
+        id: "dcp-tui.older",
+        title: "DCP Messages: Older page",
+        run: olderMessagesPage,
+        modes: [DCP_MESSAGES_MODE],
+        bind: ">",
+        bindDesc: "Older page",
+    },
+    {
+        id: "dcp-tui.block-up",
+        title: "DCP Block: Scroll up",
+        run: scrollBlock("up"),
+        modes: [DCP_BLOCK_MODE],
+        bind: "up",
+        bindDesc: "Scroll up",
+    },
+    {
+        id: "dcp-tui.block-down",
+        title: "DCP Block: Scroll down",
+        run: scrollBlock("down"),
+        modes: [DCP_BLOCK_MODE],
+        bind: "down",
+        bindDesc: "Scroll down",
+    },
+    {
+        id: "dcp-tui.block-page-up",
+        title: "DCP Block: Previous page",
+        run: scrollBlock("pageup"),
+        modes: [DCP_BLOCK_MODE],
+        bind: "pageup",
+        bindDesc: "Previous page",
+    },
+    {
+        id: "dcp-tui.block-page-down",
+        title: "DCP Block: Next page",
+        run: scrollBlock("pagedown"),
+        modes: [DCP_BLOCK_MODE],
+        bind: "pagedown",
+        bindDesc: "Next page",
+    },
+    {
+        id: "dcp-tui.block-home",
+        title: "DCP Block: Scroll to top",
+        run: scrollBlock("home"),
+        modes: [DCP_BLOCK_MODE],
+        bind: "home",
+        bindDesc: "Scroll to top",
+    },
+    {
+        id: "dcp-tui.block-end",
+        title: "DCP Block: Scroll to bottom",
+        run: scrollBlock("end"),
+        modes: [DCP_BLOCK_MODE],
+        bind: "end",
+        bindDesc: "Scroll to bottom",
+    },
+    {
+        id: "dcp-tui.back",
+        title: "Go back to session",
+        run: backToSession,
+        configurable: true,
+        modes: [DCP_MODE, DCP_BLOCK_MODE, DCP_MESSAGES_MODE, DCP_MEMO_MODE],
+        bind: "escape",
+        bindDesc: "Back",
+        bindingScope: "always",
+    },
 ]
 
 function commandDescriptor(id: string): DcpCommandDescriptor {
@@ -926,7 +1215,8 @@ const tui: TuiPlugin = async (api, options, meta) => {
     const readState = createDcpStateReader()
     const cache = createTuiSessionCache({
         readSessionMessages: (sessionID) => transport.readSessionMessages(sessionID),
-        readSessionMessage: (sessionID, messageID) => transport.readSessionMessage(sessionID, messageID),
+        readSessionMessage: (sessionID, messageID) =>
+            transport.readSessionMessage(sessionID, messageID),
         readState,
         onError: (error) => log(`refresh error: ${formatError(error)}`),
     })
@@ -944,8 +1234,12 @@ const tui: TuiPlugin = async (api, options, meta) => {
             const route = api.route.current as { name: string; params?: Record<string, unknown> }
             return {
                 page: isDcpPage(route.name) ? route.name : undefined,
-                sessionID: typeof route.params?.sessionID === "string" ? route.params.sessionID : undefined,
-                blockId: typeof route.params?.blockId === "number" ? route.params.blockId : undefined,
+                sessionID:
+                    typeof route.params?.sessionID === "string"
+                        ? route.params.sessionID
+                        : undefined,
+                blockId:
+                    typeof route.params?.blockId === "number" ? route.params.blockId : undefined,
             }
         },
         openPage: (page, data) => api.route.navigate(page, data),
@@ -976,7 +1270,8 @@ const tui: TuiPlugin = async (api, options, meta) => {
         },
         suspendRenderer: () => api.renderer.suspend(),
         resumeRenderer: () => api.renderer.resume(),
-        sendEditCommand: (sessionID, argumentsText) => transport.sendEditCommand(sessionID, argumentsText),
+        sendEditCommand: (sessionID, argumentsText) =>
+            transport.sendEditCommand(sessionID, argumentsText),
         cache,
         log,
     }
@@ -1014,23 +1309,24 @@ const tui: TuiPlugin = async (api, options, meta) => {
     ])
 
     api.keymap.registerLayer({
-        commands: DCP_COMMANDS.filter((descriptor) => descriptor.bindingScope !== "always").map((descriptor) =>
-            descriptor.palette
-                ? {
-                      name: descriptor.id,
-                      title: descriptor.title,
-                      category: "Plugin",
-                      namespace: "palette",
-                      slashName: slashNameOf(descriptor.id),
-                      run: () => descriptor.run(ui),
-                  }
-                : {
-                      name: descriptor.id,
-                      title: descriptor.title,
-                      category: "Plugin",
-                      hidden: true,
-                      run: () => descriptor.run(ui),
-                  },
+        commands: DCP_COMMANDS.filter((descriptor) => descriptor.bindingScope !== "always").map(
+            (descriptor) =>
+                descriptor.palette
+                    ? {
+                          name: descriptor.id,
+                          title: descriptor.title,
+                          category: "Plugin",
+                          namespace: "palette",
+                          slashName: slashNameOf(descriptor.id),
+                          run: () => descriptor.run(ui),
+                      }
+                    : {
+                          name: descriptor.id,
+                          title: descriptor.title,
+                          category: "Plugin",
+                          hidden: true,
+                          run: () => descriptor.run(ui),
+                      },
         ),
     })
 
@@ -1039,7 +1335,11 @@ const tui: TuiPlugin = async (api, options, meta) => {
         if (!descriptor.bind || !descriptor.modes || descriptor.bindingScope === "always") continue
         for (const mode of descriptor.modes) {
             const bindings = modeBindings.get(mode) ?? []
-            bindings.push({ key: descriptor.bind, cmd: descriptor.id, desc: descriptor.bindDesc ?? descriptor.title })
+            bindings.push({
+                key: descriptor.bind,
+                cmd: descriptor.id,
+                desc: descriptor.bindDesc ?? descriptor.title,
+            })
             modeBindings.set(mode, bindings)
         }
     }
@@ -1060,7 +1360,13 @@ const tui: TuiPlugin = async (api, options, meta) => {
                     run: () => descriptor.run(ui),
                 },
             ],
-            bindings: [{ key: descriptor.bind, cmd: descriptor.id, desc: descriptor.bindDesc ?? descriptor.title }],
+            bindings: [
+                {
+                    key: descriptor.bind,
+                    cmd: descriptor.id,
+                    desc: descriptor.bindDesc ?? descriptor.title,
+                },
+            ],
         })
     }
 }
@@ -1080,33 +1386,36 @@ function v2PageState(route: Route): DcpPageState {
 }
 
 function v2GlobalCommands(ui: DcpUi): KeymapCommand[] {
-    return DCP_COMMANDS.filter((descriptor) => descriptor.palette || descriptor.configurable).map((descriptor) =>
-        descriptor.palette
-            ? {
-                  id: descriptor.id,
-                  title: descriptor.title,
-                  group: "Plugin",
-                  palette: true,
-                  slash: { name: slashNameOf(descriptor.id) },
-                  run: () => descriptor.run(ui),
-              }
-            : {
-                  id: descriptor.id,
-                  title: descriptor.title,
-                  group: "Plugin",
-                  run: () => descriptor.run(ui),
-              },
+    return DCP_COMMANDS.filter((descriptor) => descriptor.palette || descriptor.configurable).map(
+        (descriptor) =>
+            descriptor.palette
+                ? {
+                      id: descriptor.id,
+                      title: descriptor.title,
+                      group: "Plugin",
+                      palette: true,
+                      slash: { name: slashNameOf(descriptor.id) },
+                      run: () => descriptor.run(ui),
+                  }
+                : {
+                      id: descriptor.id,
+                      title: descriptor.title,
+                      group: "Plugin",
+                      run: () => descriptor.run(ui),
+                  },
     )
 }
 
 function v2ModeCommands(ui: DcpUi, mode: string): KeymapCommand[] {
-    return DCP_COMMANDS.filter((descriptor) => descriptor.modes?.includes(mode)).map((descriptor) => ({
-        id: descriptor.id,
-        title: descriptor.title,
-        group: "Plugin",
-        bind: descriptor.bind,
-        run: () => descriptor.run(ui),
-    }))
+    return DCP_COMMANDS.filter((descriptor) => descriptor.modes?.includes(mode)).map(
+        (descriptor) => ({
+            id: descriptor.id,
+            title: descriptor.title,
+            group: "Plugin",
+            bind: descriptor.bind,
+            run: () => descriptor.run(ui),
+        }),
+    )
 }
 
 const setup: TuiPluginV2.Definition["setup"] = (context) => {
@@ -1114,7 +1423,8 @@ const setup: TuiPluginV2.Definition["setup"] = (context) => {
     const readState = createDcpStateReader()
     const cache = createTuiSessionCache({
         readSessionMessages: (sessionID) => transport.readSessionMessages(sessionID),
-        readSessionMessage: (sessionID, messageID) => transport.readSessionMessage(sessionID, messageID),
+        readSessionMessage: (sessionID, messageID) =>
+            transport.readSessionMessage(sessionID, messageID),
         readState,
         onError: (error) => console.error("dcp-blocks: refresh error", error),
     })
@@ -1125,7 +1435,10 @@ const setup: TuiPluginV2.Definition["setup"] = (context) => {
         documentStyle: document.style,
         current: () => v2PageState(context.ui.router.current()),
         openPage: (page, data) => context.ui.router.navigate({ type: "plugin", name: page, data }),
-        openSession: (sessionID) => context.ui.router.navigate(sessionID ? { type: "session", sessionID } : { type: "home" }),
+        openSession: (sessionID) =>
+            context.ui.router.navigate(
+                sessionID ? { type: "session", sessionID } : { type: "home" },
+            ),
         enterMode: (mode) => context.keymap.mode.push(mode),
         notify: (input) => context.ui.toast.show(input),
         chooseBlock: (options, onSelect) => {
@@ -1137,7 +1450,8 @@ const setup: TuiPluginV2.Definition["setup"] = (context) => {
         },
         suspendRenderer: () => context.renderer.suspend(),
         resumeRenderer: () => context.renderer.resume(),
-        sendEditCommand: (sessionID, argumentsText) => transport.sendEditCommand(sessionID, argumentsText),
+        sendEditCommand: (sessionID, argumentsText) =>
+            transport.sendEditCommand(sessionID, argumentsText),
         cache,
     }
 
@@ -1176,8 +1490,8 @@ const setup: TuiPluginV2.Definition["setup"] = (context) => {
 
     const unsubscribeToasts = context.location
         ? subscribeNotificationToasts(context.client, context.location, (toast) => {
-            context.ui.toast.show(toast)
-        })
+              context.ui.toast.show(toast)
+          })
         : undefined
 
     return () => {

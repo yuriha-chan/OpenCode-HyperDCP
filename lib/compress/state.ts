@@ -160,7 +160,10 @@ export function resolveCompressionCreation(
     }))
     block.directMessageIds = [...selection.messageIds]
     block.directToolIds = [...effectiveToolIds].filter((id) => !initiallyActiveToolIds.has(id))
-    block.compressedTokens = selectedMessages.reduce((total, message) => total + message.tokenCount, 0)
+    block.compressedTokens = selectedMessages.reduce(
+        (total, message) => total + message.tokenCount,
+        0,
+    )
 
     return {
         block,

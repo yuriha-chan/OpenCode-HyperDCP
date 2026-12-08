@@ -20,9 +20,7 @@ All subsequent messages in the session will have IDs.
 </dcp-system-reminder>
 `
 
-export function buildProtectedToolsExtension(
-    protectedTools: ProtectedToolsConfig,
-): string {
+export function buildProtectedToolsExtension(protectedTools: ProtectedToolsConfig): string {
     const toolList = Object.entries(normalizeProtectedTools(protectedTools))
         .filter(([, spec]) => spec.protect !== false)
         .map(([name]) => `\`${name}\``)

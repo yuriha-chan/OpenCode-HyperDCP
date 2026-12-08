@@ -30,6 +30,9 @@ All notable changes to OpenCode-HyperDCP are documented here. This project follo
 
 ### Changed
 
+- Housekeeping stores semantic staged edits and episode history, with cumulative
+  checkpoints and separate application details for undo/redo. Saved transaction
+  metadata is migrated when restored.
 - TUI views share incremental per-session caches. Conversation changes refresh
   after assistant completion; DCP views observe committed state, including editor
   saves, while retaining valid page and summary-version selections.

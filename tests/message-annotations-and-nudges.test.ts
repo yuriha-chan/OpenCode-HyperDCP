@@ -706,8 +706,11 @@ test("message-mode rendered compressed summaries mark block IDs as BLOCKED", () 
     prune(state, logger, config, messages)
 
     const summaryText = (messages[0]?.parts[0] as any)?.text || ""
-    assert.match(summaryText, /<dcp-message-id>BLOCKED<\/dcp-message-id>/)
-    assert.doesNotMatch(summaryText, /<dcp-message-id>b7<\/dcp-message-id>/)
+    const references = Array.from(
+        summaryText.matchAll(/<dcp-message-id\b[^>]*>([^<]*)<\/dcp-message-id>/g),
+        (match: RegExpMatchArray) => match[1].trim(),
+    )
+    assert.deepEqual(references, ["BLOCKED"])
 })
 
 test("range-mode rendered compressed summaries keep block IDs", () => {
@@ -756,8 +759,11 @@ test("range-mode rendered compressed summaries keep block IDs", () => {
     prune(state, logger, config, messages)
 
     const summaryText = (messages[0]?.parts[0] as any)?.text || ""
-    assert.match(summaryText, /<dcp-message-id>b7<\/dcp-message-id>/)
-    assert.doesNotMatch(summaryText, /<dcp-message-id>BLOCKED<\/dcp-message-id>/)
+    const references = Array.from(
+        summaryText.matchAll(/<dcp-message-id\b[^>]*>([^<]*)<\/dcp-message-id>/g),
+        (match: RegExpMatchArray) => match[1].trim(),
+    )
+    assert.deepEqual(references, ["b7"])
 })
 
 test("hallucination stripping removes all dcp-prefixed XML tags including variants", async () => {

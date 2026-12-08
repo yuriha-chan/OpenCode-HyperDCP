@@ -11,7 +11,10 @@ const solidTransformPath = join(
 
 async function transformTuiSource(code: string, filename: string): Promise<string> {
     const { transformSolidSource } = (await import(pathToFileURL(solidTransformPath).href)) as {
-        transformSolidSource: (input: string, options: { filename: string; moduleName?: string }) => Promise<string>
+        transformSolidSource: (
+            input: string,
+            options: { filename: string; moduleName?: string },
+        ) => Promise<string>
     }
     return transformSolidSource(code, { filename, moduleName: "@opentui/solid" })
 }
@@ -21,7 +24,9 @@ const solidTransformPlugin = {
     setup(build: {
         onLoad: (
             options: { filter: RegExp },
-            callback: (args: { path: string }) => Promise<{ contents: string; loader: "js" } | undefined>,
+            callback: (args: {
+                path: string
+            }) => Promise<{ contents: string; loader: "js" } | undefined>,
         ) => void
     }) {
         build.onLoad({ filter: /[/\\]src[/\\].*\.tsx$/ }, async (args) => {

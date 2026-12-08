@@ -4,7 +4,7 @@
 # Tests how Dynamic Context Pruning affects token caching across different providers/models
 #
 # Usage:
-#   ./test-dcp-cache.sh [OPTIONS]
+#   ./benchmark-dcp-token-cache.sh [OPTIONS]
 #
 # Options:
 #   --provider NAME    Run test for specific provider only
@@ -15,7 +15,7 @@
 #   --help             Show this help message
 #
 # To watch tests in real-time:
-#   Terminal 1: ./test-dcp-cache.sh --provider anthropic
+#   Terminal 1: ./benchmark-dcp-token-cache.sh --provider anthropic
 #   Terminal 2: opencode attach http://localhost:4096
 #
 

@@ -33,8 +33,7 @@ export function activeHousekeepingEpisode(state: SessionState): HousekeepingEpis
     const episode = state.housekeepingHistory.find(
         (entry) => entry.id === workspace.reference.episodeId,
     )
-    if (!episode)
-        throw new Error("Active housekeeping workspace has no matching episode.")
+    if (!episode) throw new Error("Active housekeeping workspace has no matching episode.")
     return episode
 }
 

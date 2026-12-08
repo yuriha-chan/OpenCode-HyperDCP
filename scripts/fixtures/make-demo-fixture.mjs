@@ -290,5 +290,7 @@ const state = {
 const out = join(here, "demo-pizza-bot.json")
 writeFileSync(out, JSON.stringify(state, null, 2) + "\n", "utf-8")
 console.log(`wrote ${out}`)
-console.log(`blocks=${blockList.length} trackedMessages=${activeIds.length} savedTokens=${totalPruneTokens}`)
+console.log(
+    `blocks=${blockList.length} trackedMessages=${activeIds.length} savedTokens=${totalPruneTokens}`,
+)
 void FLOUR

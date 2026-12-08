@@ -137,13 +137,14 @@ async function main() {
         return 0
     }
 
-    const selected = options.names.length > 0
-        ? options.names.map((name) => {
-            const scenario = findScenario(name)
-            if (!scenario) throw new Error(`unknown scenario: ${name}`)
-            return scenario
-        })
-        : scenarios
+    const selected =
+        options.names.length > 0
+            ? options.names.map((name) => {
+                  const scenario = findScenario(name)
+                  if (!scenario) throw new Error(`unknown scenario: ${name}`)
+                  return scenario
+              })
+            : scenarios
 
     mkdirSync(options.out, { recursive: true })
 
@@ -208,12 +209,18 @@ async function main() {
 
             const cols = scenario.cols ?? options.cols
             const rows = scenario.rows ?? options.rows
-            writeAsciicast(outcome.text, path.join(options.out, `${scenario.name}.cast`), { cols, rows })
+            writeAsciicast(outcome.text, path.join(options.out, `${scenario.name}.cast`), {
+                cols,
+                rows,
+            })
             if (options.frames && outcome.frames) {
                 const snapshots = renderFrameSnapshots(outcome.frames, { cols, rows })
                 const timelineFile = path.join(options.out, `${scenario.name}.frames.txt`)
                 const body = snapshots
-                    .map((snap, index) => `===== frame ${index} @ +${(snap.dtMs / 1000).toFixed(2)}s (${snap.bytes}B)${snap.changed ? " [changed]" : ""} =====\n${snap.text}`)
+                    .map(
+                        (snap, index) =>
+                            `===== frame ${index} @ +${(snap.dtMs / 1000).toFixed(2)}s (${snap.bytes}B)${snap.changed ? " [changed]" : ""} =====\n${snap.text}`,
+                    )
                     .join("\n\n")
                 writeFileSync(timelineFile, `${body}\n`)
                 console.log(`frames -> ${timelineFile}`)
@@ -227,13 +234,19 @@ async function main() {
                 if (rendered) {
                     console.log(`png -> ${rendered}`)
                 } else {
-                    console.log(`png FAILED: ${request.png} (chromium unavailable or render failed)`)
+                    console.log(
+                        `png FAILED: ${request.png} (chromium unavailable or render failed)`,
+                    )
                 }
             }
             const matched = scenario.capture ? outcome.text.includes(scenario.capture) : null
             const stepFailure = outcome.stepResults?.failure ?? null
             const ok = matched !== false && !stepFailure
-            const status = stepFailure ? `FAILED: ${stepFailure}` : matched === false ? "no-capture" : "ok"
+            const status = stepFailure
+                ? `FAILED: ${stepFailure}`
+                : matched === false
+                  ? "no-capture"
+                  : "ok"
             console.log(status)
             results.push({
                 scenario: scenario.name,
@@ -256,7 +269,11 @@ async function main() {
     console.log(`\n${results.length - failed.length}/${results.length} scenarios captured`)
     for (const result of results) {
         if (result.text) {
-            const summary = result.text.split("\n").filter((line) => line.trim()).slice(0, 3).join(" ⏎ ")
+            const summary = result.text
+                .split("\n")
+                .filter((line) => line.trim())
+                .slice(0, 3)
+                .join(" ⏎ ")
             if (summary) console.log(`  ${result.scenario}: ${summary}`)
         }
     }

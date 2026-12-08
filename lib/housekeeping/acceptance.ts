@@ -1,12 +1,5 @@
-import type {
-    HousekeepingEpisodeRef,
-    HousekeepingRepository,
-} from "./repository"
-import type {
-    CompressionReport,
-    HousekeepingEdit,
-    HousekeepingStaging,
-} from "./staging"
+import type { HousekeepingEpisodeRef, HousekeepingRepository } from "./repository"
+import type { CompressionReport, HousekeepingEdit, HousekeepingStaging } from "./staging"
 
 export interface HousekeepingWorkspace {
     reference: HousekeepingEpisodeRef
