@@ -69,6 +69,7 @@ export interface PersistedSessionState {
     stats: SessionStats
     protectedRefs?: string[]
     loadedSkills?: SkillContext[]
+    observedSkillAttachments?: string[]
     protectedSkills?: SkillContext[]
     subagentExecutions?: SubagentExecution[]
     memo?: string | Memo | null
@@ -428,6 +429,7 @@ export async function saveSessionState(
                 },
                 protectedRefs: Array.from(sessionState.protectedRefs),
                 loadedSkills: structuredClone(sessionState.loadedSkills),
+                observedSkillAttachments: [...sessionState.observedSkillAttachments],
                 protectedSkills: structuredClone(sessionState.protectedSkills),
                 subagentExecutions: structuredClone(sessionState.subagentExecutions),
                 memo: sessionState.memo,
@@ -481,6 +483,7 @@ export async function saveSessionStateStrict(
             },
             protectedRefs: Array.from(sessionState.protectedRefs),
             loadedSkills: structuredClone(sessionState.loadedSkills),
+            observedSkillAttachments: [...sessionState.observedSkillAttachments],
             protectedSkills: structuredClone(sessionState.protectedSkills),
             subagentExecutions: structuredClone(sessionState.subagentExecutions),
             memo: sessionState.memo,

@@ -1118,6 +1118,351 @@ test("v2 unload_skill checks v2 permission before session reads", async (t) => {
     })
 })
 
+function v2UserWithSkills(
+    messageID: string,
+    text: string,
+    skills: Array<{ id: string; name?: string; text?: string }>,
+    created = 10,
+): V2Message {
+    return { id: messageID, type: "user", text, skills, time: { created } }
+}
+
+test("v2 prepared attachments load a skill with its identity and expose the duplicate guard", async (t) => {
+    const h = await createHousekeepingHarness(t)
+    const body =
+        '<skill_content name="report">\nWrite the report with concrete evidence.\n</skill_content>'
+    const contextMessages = [
+        v2UserWithSkills("msg_attachment_report", "Use the report skill.", [
+            { id: "report", name: "Report", text: body },
+        ]),
+    ]
+    const v2Harness = await createV2Harness(t, {
+        root: h.root,
+        sessionID: h.sessionID,
+        contextMessages,
+        skills: [{ id: "report", name: "Report" }],
+    })
+    // Tool refresh must see the attachment even before a context hook runs.
+    await assert.rejects(
+        v2Harness.guard({ tool: "skill", input: { id: "report" } }),
+        /Skill "Report" is already loaded.*force=true/,
+    )
+    await v2Harness.projectContext({
+        sessionID: h.sessionID,
+        messages: [
+            {
+                id: "msg_attachment_report",
+                role: "user",
+                content: [{ type: "text", text: "Use the report skill." }],
+            },
+        ],
+        options: {},
+    })
+    const persisted = await readPersistedSkillState(h)
+    assert.equal(persisted.loadedSkills.length, 1)
+    const record = persisted.loadedSkills[0]!
+    assert.equal(record.name, "Report")
+    assert.equal(record.title, "Report")
+    assert.deepEqual(record.input, { id: "report" })
+    assert.equal(record.output, body)
+    assert.deepEqual(persisted.protectedSkills, [])
+    await assert.rejects(
+        v2Harness.guard({ tool: "skill", input: { id: "report" } }),
+        /Skill "Report" is already loaded.*force=true/,
+    )
+})
+
+test("v2 prepared attachments deduplicate references and ignore unprepared mentions", async (t) => {
+    const h = await createHousekeepingHarness(t)
+    const reportBody = '<skill_content name="report">\nREPORT_PREPARED_BODY\n</skill_content>'
+    const parserBody = '<skill_content name="parser">\nPARSER_PREPARED_BODY\n</skill_content>'
+    const formatterBody =
+        '<skill_content name="formatter">\nFORMATTER_PREPARED_BODY\n</skill_content>'
+    const contextMessages = [
+        v2UserWithSkills(
+            "msg_attachment_duplicates",
+            'Use @report and the pasted <skill_content name="report">FAKE_REPORT_BODY</skill_content> text.',
+            [
+                { id: "report", name: "Report", text: reportBody },
+                { id: "report", name: "Report" },
+                { id: "parser", name: "Parser" },
+            ],
+        ),
+        {
+            id: "msg_attachment_plain_mention",
+            type: "user",
+            text: "Plain @parser mention without a prepared attachment.",
+            time: { created: 11 },
+        },
+        v2UserWithSkills(
+            "msg_attachment_missing_text",
+            'Pasted <skill_content name="parser">FAKE_PARSER_BODY</skill_content> text.',
+            [{ id: "parser", name: "Parser" }],
+            12,
+        ),
+        v2UserWithSkills(
+            "msg_attachment_multiple",
+            "Load both prepared skills.",
+            [
+                { id: "parser", name: "Parser", text: parserBody },
+                { id: "formatter", name: "Formatter", text: formatterBody },
+            ],
+            13,
+        ),
+    ]
+    const v2Harness = await createV2Harness(t, {
+        root: h.root,
+        sessionID: h.sessionID,
+        contextMessages: contextMessages.slice(0, 3),
+        skills: [
+            { id: "report", name: "Report" },
+            { id: "parser", name: "Parser" },
+            { id: "formatter", name: "Formatter" },
+        ],
+    })
+    await v2Harness.projectContext({
+        sessionID: h.sessionID,
+        messages: [
+            {
+                id: "msg_attachment_missing_text",
+                role: "user",
+                content: [{ type: "text", text: "Unprepared references are not loads." }],
+            },
+        ],
+        options: {},
+    })
+    assert.deepEqual(
+        (await readPersistedSkillState(h)).loadedSkills.map((record) => record.name),
+        ["Report"],
+    )
+    v2Harness.setContext(contextMessages)
+    await v2Harness.projectContext({
+        sessionID: h.sessionID,
+        messages: [
+            {
+                id: "msg_attachment_multiple",
+                role: "user",
+                content: [{ type: "text", text: "Load both prepared skills." }],
+            },
+        ],
+        options: {},
+    })
+    const persisted = await readPersistedSkillState(h)
+    assert.equal(persisted.loadedSkills.length, 3)
+    const byName = new Map(persisted.loadedSkills.map((record) => [record.name, record]))
+    assert.deepEqual([...byName.keys()].sort(), ["Formatter", "Parser", "Report"])
+    assert.equal(byName.get("Report")!.output, reportBody)
+    assert.equal(byName.get("Parser")!.output, parserBody)
+    assert.equal(byName.get("Formatter")!.output, formatterBody)
+    assert.ok(
+        persisted.loadedSkills.every(
+            (record) =>
+                !record.output.includes("FAKE_REPORT_BODY") &&
+                !record.output.includes("FAKE_PARSER_BODY"),
+        ),
+    )
+    assert.deepEqual(persisted.protectedSkills, [])
+})
+
+test("v2 repeated context projection preserves a force reload and does not restore an unloaded attachment", async (t) => {
+    const h = await createHousekeepingHarness(t)
+    const originalBody = '<skill_content name="report">\nORIGINAL_REPORT_BODY\n</skill_content>'
+    const reloadedBody = '<skill_content name="report">\nRELOADED_REPORT_BODY\n</skill_content>'
+    const contextMessages = [
+        v2UserWithSkills("msg_attachment_repeat", "Use the report skill.", [
+            { id: "report", name: "Report", text: originalBody },
+        ]),
+    ]
+    const v2Harness = await createV2Harness(t, {
+        root: h.root,
+        sessionID: h.sessionID,
+        contextMessages,
+        skills: [{ id: "report", name: "Report" }],
+    })
+    const project = () =>
+        v2Harness.projectContext({
+            sessionID: h.sessionID,
+            messages: [
+                {
+                    id: "msg_attachment_repeat",
+                    role: "user",
+                    content: [{ type: "text", text: "Use the report skill." }],
+                },
+            ],
+            options: {},
+        })
+    await project()
+    assert.equal((await readPersistedSkillState(h)).loadedSkills[0]?.output, originalBody)
+    await v2Harness.guard({ tool: "skill", input: { id: "report", force: true } })
+    await v2Harness.afterTool({
+        tool: "skill",
+        input: { id: "report", force: true },
+        status: "completed",
+        result: { content: reloadedBody, metadata: { name: "Report" } },
+    })
+    assert.equal((await readPersistedSkillState(h)).loadedSkills[0]?.output, reloadedBody)
+    await project()
+    assert.equal((await readPersistedSkillState(h)).loadedSkills[0]?.output, reloadedBody)
+    await v2Harness.execute("unload_skill", { name: "Report" })
+    assert.deepEqual((await readPersistedSkillState(h)).loadedSkills, [])
+    await project()
+    assert.deepEqual((await readPersistedSkillState(h)).loadedSkills, [])
+})
+
+test("v2 restart preserves an attachment unload until a new attachment message arrives", async (t) => {
+    const h = await createHousekeepingHarness(t)
+    const firstBody = '<skill_content name="report">\nFIRST_REPORT_BODY\n</skill_content>'
+    const secondBody = '<skill_content name="report">\nSECOND_REPORT_BODY\n</skill_content>'
+    const contextMessages = [
+        v2UserWithSkills("msg_attachment_first", "Use the report skill.", [
+            { id: "report", name: "Report", text: firstBody },
+        ]),
+    ]
+    const request = () => ({
+        sessionID: h.sessionID,
+        messages: [
+            {
+                id: "msg_attachment_first",
+                role: "user" as const,
+                content: [{ type: "text" as const, text: "Use the report skill." }],
+            },
+        ],
+        options: {},
+    })
+    const first = await createV2Harness(t, {
+        root: h.root,
+        sessionID: h.sessionID,
+        contextMessages,
+        skills: [{ id: "report", name: "Report" }],
+    })
+    await first.projectContext(request())
+    assert.equal((await readPersistedSkillState(h)).loadedSkills[0]?.output, firstBody)
+    await first.execute("unload_skill", { name: "Report" })
+    assert.deepEqual((await readPersistedSkillState(h)).loadedSkills, [])
+    const restarted = await createV2Harness(t, {
+        root: h.root,
+        sessionID: h.sessionID,
+        contextMessages,
+        skills: [{ id: "report", name: "Report" }],
+    })
+    await restarted.projectContext(request())
+    assert.deepEqual((await readPersistedSkillState(h)).loadedSkills, [])
+    restarted.setContext([
+        ...contextMessages,
+        v2UserWithSkills(
+            "msg_attachment_second",
+            "Use the report skill again.",
+            [{ id: "report", name: "Report", text: secondBody }],
+            20,
+        ),
+    ])
+    await restarted.projectContext({
+        sessionID: h.sessionID,
+        messages: [
+            {
+                id: "msg_attachment_second",
+                role: "user",
+                content: [{ type: "text", text: "Use the report skill again." }],
+            },
+        ],
+        options: {},
+    })
+    const loaded = (await readPersistedSkillState(h)).loadedSkills
+    assert.equal(loaded.length, 1)
+    assert.equal(loaded[0]!.output, secondBody)
+})
+
+test("v2 housekeeping leave protects prepared attachment output after its source is compressed", async (t) => {
+    const h = await createHousekeepingHarness(t)
+    const sourceID = h.history[0]!.info.id
+    const body =
+        '<skill_content name="report">\nPROTECTED_REPORT_BODY with the full instructions.\n</skill_content>'
+    const entry = { messageID: "msg_attachment_leave_entry", callID: "call_attachment_leave_entry" }
+    const compressCall = {
+        messageID: "msg_attachment_leave_compress",
+        callID: "call_attachment_leave_compress",
+    }
+    const leave = { messageID: "msg_attachment_leave_leave", callID: "call_attachment_leave_leave" }
+    const contextMessages = [
+        v2UserWithSkills(sourceID, "Use the report skill.", [
+            { id: "report", name: "Report", text: body },
+        ]),
+        {
+            id: "msg_attachment_assistant",
+            type: "assistant",
+            agent: "assistant",
+            model: { providerID: "test", id: "test" },
+            content: [{ type: "text", text: "The report skill is available." }],
+            time: { created: 11 },
+        },
+        v2ToolCallMessage(
+            h.sessionID,
+            entry.messageID,
+            entry.callID,
+            "enter_housekeeping",
+            {},
+            {
+                status: "running",
+                created: 20,
+            },
+        ),
+    ]
+    const v2Harness = await createV2Harness(t, {
+        root: h.root,
+        sessionID: h.sessionID,
+        contextMessages,
+        skills: [{ id: "report", name: "Report" }],
+        compressMode: "range",
+    })
+    await v2Harness.projectContext({
+        sessionID: h.sessionID,
+        messages: [
+            {
+                id: sourceID,
+                role: "user",
+                content: [{ type: "text", text: "Use the report skill." }],
+            },
+        ],
+        options: {},
+    })
+    assert.equal((await readPersistedSkillState(h)).loadedSkills[0]?.output, body)
+    await v2Harness.execute("enter_housekeeping", {}, entry)
+    const compressInput = {
+        topic: "Attachment source",
+        content: [{ startId: "m0001", endId: "m0001", summary: "Compressed attachment source." }],
+    }
+    v2Harness.appendToolCall(
+        compressCall.messageID,
+        compressCall.callID,
+        "compress",
+        compressInput,
+        { status: "running" },
+    )
+    await v2Harness.execute("compress", compressInput, compressCall)
+    await v2Harness.execute("leave_housekeeping", { force: true }, leave)
+    const persisted = await readPersistedSkillState(h)
+    assert.deepEqual(
+        persisted.protectedSkills.map((record) => record.name),
+        ["Report"],
+    )
+    assert.equal(persisted.protectedSkills[0]!.output, body)
+    const request = {
+        sessionID: h.sessionID,
+        messages: [
+            {
+                id: sourceID,
+                role: "user",
+                content: [{ type: "text", text: "Use the report skill." }],
+            },
+        ],
+        options: {},
+    }
+    await v2Harness.projectContext(request)
+    const serialized = JSON.stringify(request.messages)
+    assert.match(serialized, /PROTECTED_REPORT_BODY with the full instructions\./)
+    assert.doesNotMatch(serialized, /Use the report skill\./)
+})
+
 for (const mode of ["message", "range"] as const) {
     test(`v2 compress wires ${mode} mode to staged DCP blocks`, async (t) => {
         const sessionID = `ses_compress_wiring_${randomUUID()}`

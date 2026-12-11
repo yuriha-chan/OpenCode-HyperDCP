@@ -112,6 +112,7 @@ export function createSessionState(): SessionState {
         systemPromptTokens: undefined,
         protectedRefs: new Set<string>(),
         loadedSkills: [],
+        observedSkillAttachments: [],
         protectedSkills: [],
         subagentExecutions: [],
         memo: null,
@@ -161,6 +162,7 @@ export function resetSessionState(state: SessionState): void {
     state.systemPromptTokens = undefined
     state.protectedRefs = new Set<string>()
     state.loadedSkills = []
+    state.observedSkillAttachments = []
     state.protectedSkills = []
     state.subagentExecutions = []
     state.memo = null
@@ -207,12 +209,20 @@ export async function initializeSessionState(
     const persisted = await loadSessionState(sessionId, logger)
     let loadedSkills: SkillContext[]
     let protectedSkills: SkillContext[]
+    let observedSkillAttachments: string[]
     try {
         loadedSkills = decodeSkillContexts(persisted?.loadedSkills, "persisted loadedSkills")
         protectedSkills = decodeSkillContexts(
             persisted?.protectedSkills,
             "persisted protectedSkills",
         )
+        const observed = persisted?.observedSkillAttachments
+        if (
+            observed !== undefined &&
+            (!Array.isArray(observed) || !observed.every((id) => typeof id === "string"))
+        )
+            throw new Error("persisted observedSkillAttachments is not a string array.")
+        observedSkillAttachments = observed ? [...observed] : []
     } catch (error) {
         const detail = error instanceof Error ? error.message : String(error)
         throw new HousekeepingMetadataError(`Invalid persisted skill state: ${detail}`)
@@ -244,6 +254,7 @@ export async function initializeSessionState(
 
     resetSessionState(state)
     state.loadedSkills = loadedSkills
+    state.observedSkillAttachments = observedSkillAttachments
     state.protectedSkills = protectedSkills
     state.subagentExecutions = subagentExecutions
     state.manualMode = manualModeEnabled ? "active" : false
