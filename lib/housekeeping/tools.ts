@@ -243,7 +243,7 @@ export async function leaveHousekeeping(
         if (existingReceipt) return existingReceipt
         const workspace = ctx.state.housekeeping
         if (!workspace) {
-            throw new Error("No active housekeeping transaction; call enter_housekeeping first.")
+            throw new Error("Already not in housekeeping transaction; continue the work.")
         }
         const episode = activeHousekeepingEpisode(ctx.state)
         if (ctx.state.contentRevision !== episode.baseRevision) {
