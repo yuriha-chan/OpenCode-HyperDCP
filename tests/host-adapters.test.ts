@@ -3773,6 +3773,181 @@ test("v2 completed transcript projection keeps ordinary work and receipts withou
     assert.equal(JSON.stringify(request).includes("Interior staged memo text."), false)
 })
 
+function v2RequestFromHistory(history: WithParts[]): V2Message[] {
+    const messages: V2Message[] = []
+    for (const message of history) {
+        if (message.info.role === "user") {
+            messages.push({
+                id: message.info.id,
+                role: "user",
+                content: message.parts.flatMap((part) =>
+                    part.type === "text" ? [{ type: "text", text: part.text }] : [],
+                ),
+            })
+            continue
+        }
+        messages.push({
+            id: message.info.id,
+            role: "assistant",
+            content: message.parts.flatMap((part) => {
+                if (part.type === "text") return [{ type: "text", text: part.text }]
+                if (part.type === "reasoning") return [{ type: "reasoning", text: part.text }]
+                if (part.type !== "tool") return []
+                return [
+                    {
+                        type: "tool-call",
+                        id: part.callID,
+                        name: part.tool,
+                        input: part.state.input,
+                    },
+                ]
+            }),
+        })
+        for (const part of message.parts) {
+            if (part.type !== "tool") continue
+            messages.push({
+                role: "tool",
+                content: [
+                    {
+                        type: "tool-result",
+                        id: part.callID,
+                        name: part.tool,
+                        result:
+                            part.state.status === "error"
+                                ? { type: "error", value: part.state.error }
+                                : { type: "text", value: part.state.output },
+                    },
+                ],
+            })
+        }
+    }
+    return messages
+}
+
+test("v2 full host context keeps covered entry and failed-then-forced leave boundaries across episodes", async (t) => {
+    const sessionID = `ses_native_boundary_${randomUUID()}`
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
+    await h.run(
+        "enter_housekeeping",
+        {},
+        { messageID: "msg_source_2", callID: "call_boundary_entry" },
+    )
+    await stageBlock(h, "Covered mixed entry summary.", "m0002", "m0002")
+    await h.leave()
+    h.addText("msg_boundary_after", "Ordinary work after the first episode.")
+    await h.run(
+        "enter_housekeeping",
+        {},
+        { messageID: "msg_boundary_memo_entry", callID: "call_boundary_memo_entry" },
+    )
+    await h.run(
+        "edit_memo",
+        { action: "append", textItems: ["Later memo."] },
+        { messageID: "msg_boundary_memo_edit", callID: "call_boundary_memo_edit" },
+    )
+    await assert.rejects(h.leave(), /compression plan|leave/i)
+    await h.leave({ force: true })
+
+    const aliasesBefore = JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8"))
+        .messageIds.byRawId as Record<string, string>
+    const project = async () => {
+        const v2Harness = await createV2Harness(t, {
+            root: h.root,
+            sessionID: h.sessionID,
+            contextMessages: toV2History(h.history),
+        })
+        const request = {
+            sessionID: h.sessionID,
+            messages: v2RequestFromHistory(h.history),
+            options: {},
+        }
+        await v2Harness.projectContext(request)
+        return request.messages
+    }
+    const messages = await project()
+
+    const callIndex = (id: string) =>
+        messages.findIndex((message: any) =>
+            message.content.some((part: any) => part.type === "tool-call" && part.id === id),
+        )
+    const resultIndex = (id: string) =>
+        messages.findIndex((message: any) =>
+            message.content.some((part: any) => part.type === "tool-result" && part.id === id),
+        )
+    const resultValue = (id: string) =>
+        messages
+            .flatMap((message: any) => message.content)
+            .find((part: any) => part.type === "tool-result" && part.id === id)?.result?.value
+
+    const completedLeaves = h.history
+        .flatMap((message) => message.parts)
+        .flatMap((part) =>
+            part.type === "tool" &&
+            part.tool === "leave_housekeeping" &&
+            part.state.status === "completed"
+                ? [part.callID]
+                : [],
+        )
+    assert.equal(completedLeaves.length, 2)
+    const [firstLeave, secondLeave] = completedLeaves
+    const order = [
+        callIndex("call_boundary_entry"),
+        resultIndex("call_boundary_entry"),
+        callIndex(firstLeave!),
+        resultIndex(firstLeave!),
+        messages.findIndex((message: any) => message.id === "msg_boundary_after"),
+        callIndex("call_boundary_memo_entry"),
+        resultIndex("call_boundary_memo_entry"),
+        callIndex(secondLeave!),
+        resultIndex(secondLeave!),
+    ]
+    assert.ok(order.every((index) => index >= 0))
+    assert.ok(order.every((index, position) => position === 0 || index > order[position - 1]!))
+    assert.match(String(resultValue("call_boundary_entry")), /Housekeeping finished\./)
+    assert.match(String(resultValue("call_boundary_memo_entry")), /Housekeeping finished\./)
+    assert.match(String(resultValue(firstLeave!)), /Housekeeping complete:/)
+    assert.match(String(resultValue(secondLeave!)), /Housekeeping complete:/)
+    const projectedTools = messages.flatMap((message: any) => message.content)
+    assert.deepEqual(
+        projectedTools.flatMap((part: any) =>
+            part.type === "tool-call" && part.name === "leave_housekeeping" ? [part.id] : [],
+        ),
+        completedLeaves,
+    )
+    assert.equal(
+        projectedTools.filter(
+            (part: any) =>
+                (part.type === "tool-call" || part.type === "tool-result") &&
+                (part.name === "compress" || part.name === "edit_memo"),
+        ).length,
+        0,
+    )
+
+    const content = JSON.stringify(messages)
+    assert.doesNotMatch(content, /The parser accepts an empty record\./)
+    assert.doesNotMatch(content, /Keep the newline constraint\.|Use the documented parser API\./)
+    assert.equal(content.split("Covered mixed entry summary.").length - 1, 1)
+    assert.equal(content.split("Later memo.").length - 1, 1)
+    const summaryIndex = messages.findIndex((message: any) =>
+        message.content.some(
+            (part: any) =>
+                part.type === "text" && part.text.includes("Covered mixed entry summary."),
+        ),
+    )
+    assert.ok(summaryIndex > messages.findIndex((message: any) => message.id === "msg_source_1"))
+    assert.ok(summaryIndex < callIndex("call_boundary_entry"))
+    const alias = aliasesBefore.msg_source_2
+    assert.ok(alias)
+    const ordinaryTag = new RegExp(`<dcp-message-id[^>]*>${alias}</dcp-message-id>`)
+    assert.doesNotMatch(String(resultValue("call_boundary_entry")), ordinaryTag)
+
+    const replayMessages = await project()
+    assert.deepEqual(replayMessages, messages)
+    const aliasesAfter = JSON.parse(await readFile(getSessionFilePath(h.sessionID), "utf8"))
+        .messageIds.byRawId as Record<string, string>
+    for (const [rawId, ref] of Object.entries(aliasesBefore)) assert.equal(aliasesAfter[rawId], ref)
+})
+
 test("v2 system context appends guidance to the last part and preserves its cache and metadata", async (t) => {
     const sessionID = `ses_native_system_append_${randomUUID()}`
     const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })

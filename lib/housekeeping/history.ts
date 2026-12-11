@@ -161,6 +161,9 @@ export function planHousekeepingProjection(
 ) {
     const hidden = new Int32Array(parts.length + 1)
     const boundaryEdits = new Map<number, { output: string; title: string }>()
+    // Housekeeping visibility and compression protection are independent:
+    // ordinary siblings remain visible, but only recorded lifecycle parts are protected.
+    const compressionProtected = new Set<number>()
     const callPositions = new Map<string, Map<string, number[]>>()
     for (const [position, part] of parts.entries()) {
         if (part.callId === undefined) continue
@@ -190,6 +193,9 @@ export function planHousekeepingProjection(
               )
             : []
         const leavePosition = leavePositions.at(-1)
+        for (const position of [...entryPositions, ...leavePositions]) {
+            compressionProtected.add(position)
+        }
         if (transaction.completed) {
             const output = formatOperationCounts(transaction)
             for (const current of entryPositions) {
@@ -248,13 +254,13 @@ export function planHousekeepingProjection(
         hiddenDepth += hidden[position]
         hidden[position] = hiddenDepth
     }
-    return { hidden, boundaryEdits }
+    return { hidden, boundaryEdits, compressionProtected }
 }
 
-export function projectHousekeepingHistory(
-    messages: WithParts[],
-    transactions: HousekeepingHistoryEntry[],
-): WithParts[] {
+export function planHousekeepingHistory(
+    messages: readonly WithParts[],
+    transactions: readonly HousekeepingHistoryEntry[],
+) {
     const parts: ProjectionPart[] = []
     const messageIds: string[] = []
     const messageEnds: number[] = []
@@ -269,12 +275,14 @@ export function projectHousekeepingHistory(
         }
         messageEnds.push(parts.length - 1)
     })
-    const { hidden, boundaryEdits } = planHousekeepingProjection(
-        parts,
-        transactions,
-        messageIds,
-        messageEnds,
-    )
+    return planHousekeepingProjection(parts, transactions, messageIds, messageEnds)
+}
+
+export function projectHousekeepingHistory(
+    messages: WithParts[],
+    transactions: HousekeepingHistoryEntry[],
+): WithParts[] {
+    const { hidden, boundaryEdits } = planHousekeepingHistory(messages, transactions)
     let position = 0
     const result: WithParts[] = []
     for (const message of messages) {

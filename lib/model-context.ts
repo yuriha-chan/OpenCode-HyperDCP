@@ -16,6 +16,7 @@ import type { CompressionPriorityMap } from "./messages/priority"
 import type { RuntimePrompts } from "./prompts/store"
 import type { CompressionBlock } from "./state/types"
 import { selectProtectedSubagents, renderProtectedSubagents } from "./subagents/protection"
+import { housekeepingHistoryEntry } from "./housekeeping/episodes"
 
 export function injectContextSubagents(
     request: ModelContextRequest,
@@ -243,10 +244,10 @@ function toolPartId(part: unknown, type: "tool-call" | "tool-result"): string | 
     if (isRecord(part) && part.type === type && typeof part.id === "string") return part.id
 }
 
-function projectHousekeeping(
+function planModelHousekeeping(
     messages: ModelContextRequest["messages"],
     history: readonly HousekeepingHistoryEntry[],
-): ModelContextRequest["messages"] {
+) {
     const parts: Array<{ messageId: string; messageIndex: number; callId?: string }> = []
     const messageIds = messages.map((message) => message.id ?? "")
     const messageEnds: number[] = []
@@ -261,17 +262,19 @@ function projectHousekeeping(
         }
         messageEnds.push(parts.length - 1)
     })
-    const { hidden, boundaryEdits } = planHousekeepingProjection(
-        parts,
-        history,
-        messageIds,
-        messageEnds,
-    )
+    const plan = planHousekeepingProjection(parts, history, messageIds, messageEnds)
     const calls = new Map<string, number | null>()
     for (const [position, { callId }] of parts.entries()) {
         if (callId !== undefined) calls.set(callId, calls.has(callId) ? null : position)
     }
+    return { ...plan, parts, calls }
+}
 
+function projectHousekeeping(
+    messages: ModelContextRequest["messages"],
+    history: readonly HousekeepingHistoryEntry[],
+): ModelContextRequest["messages"] {
+    const { hidden, boundaryEdits, calls } = planModelHousekeeping(messages, history)
     let position = 0
     return messages.flatMap((message) => {
         const projected = mapMessageParts(message, (part) => {
@@ -325,13 +328,11 @@ export function projectContextBlocks(
     const covered = (id: string | undefined) =>
         id !== undefined &&
         (state.prune.messages.byMessageId.get(id)?.activeBlockIds.length ?? 0) > 0
-    const calls = new Map<string, boolean | null>()
-    for (const message of request.messages) {
-        for (const part of message.content) {
-            const id = toolPartId(part, "tool-call")
-            if (id !== undefined) calls.set(id, calls.has(id) ? null : covered(message.id))
-        }
-    }
+    const { compressionProtected, parts, calls } = planModelHousekeeping(
+        request.messages,
+        state.housekeepingHistory.map(housekeepingHistoryEntry),
+    )
+    let position = 0
     const result: ModelContextRequest["messages"] = []
     let hasUser = false
     let lastSummary: { messageId: string; block: CompressionBlock } | undefined
@@ -356,12 +357,21 @@ export function projectContextBlocks(
                 })
             }
         }
-        if (covered(message.id)) continue
         const projected = mapMessageParts(message, (part) => {
             const id = toolPartId(part, "tool-result")
-            return id !== undefined && calls.get(id) === true ? undefined : part
+            if (id !== undefined) {
+                const call = calls.get(id)
+                // Split results share their uniquely identified call's protection.
+                if (call != null && compressionProtected.has(call)) return part
+                return covered(message.id) || (call != null && covered(parts[call]!.messageId))
+                    ? undefined
+                    : part
+            }
+            const protectedPart = compressionProtected.has(position++)
+            return covered(message.id) && !protectedPart ? undefined : part
         })
         const content = projected.content
+        if (covered(message.id) && content.length === 0) continue
         if (content.length === message.content.length) result.push(message)
         else if (content.length > 0) result.push(projected)
     }

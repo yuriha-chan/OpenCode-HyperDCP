@@ -3,6 +3,8 @@ import type { CompressionBlock } from "../state/types"
 import type { Logger } from "../logger"
 import { countAllMessageTokens } from "../token-utils"
 import { onChainCoverage } from "./coverage"
+import { housekeepingHistoryEntry } from "../housekeeping/episodes"
+import { planHousekeepingHistory, type HousekeepingHistoryEntry } from "../housekeeping/history"
 
 function sortBlocksByCreation(
     a: { createdAt: number; blockId: number },
@@ -89,13 +91,19 @@ export const syncCompressionBlocks = (
     logger: Logger,
     messages: WithParts[],
 ): void => {
-    syncCompressionMessageBlocks(state.prune.messages, logger, messages)
+    syncCompressionMessageBlocks(
+        state.prune.messages,
+        logger,
+        messages,
+        state.housekeepingHistory.map(housekeepingHistoryEntry),
+    )
 }
 
 export function syncCompressionMessageBlocks(
     messagesState: PruneMessagesState,
     logger: Logger,
     messages: WithParts[],
+    history: readonly HousekeepingHistoryEntry[] = [],
 ): void {
     if (!messagesState?.blocksById?.size) {
         return
@@ -135,7 +143,7 @@ export function syncCompressionMessageBlocks(
         }
     }
 
-    syncCompressionMessageMembership(messagesState, messages)
+    syncCompressionMessageMembership(messagesState, messages, history)
 
     const nextActiveBlockIds = messagesState.activeBlockIds
     let deactivatedCount = 0
@@ -165,13 +173,29 @@ export const syncCompressionBlockMembership = (
     state: SessionState,
     messages: WithParts[],
 ): void => {
-    syncCompressionMessageMembership(state.prune.messages, messages)
+    syncCompressionMessageMembership(
+        state.prune.messages,
+        messages,
+        state.housekeepingHistory.map(housekeepingHistoryEntry),
+    )
 }
 
 export function syncCompressionMessageMembership(
     messagesState: PruneMessagesState,
     messages: WithParts[],
+    history: readonly HousekeepingHistoryEntry[] = [],
 ): void {
+    const { compressionProtected } = planHousekeepingHistory(messages, history)
+    let offset = 0
+    // Keep raw message identities for activity and membership. Only the fallback
+    // measurement omits parts that ordinary compression cannot remove.
+    const messageById = new Map(
+        messages.map((message) => {
+            const start = offset
+            offset += message.parts.length
+            return [message.info.id, { message, start }] as const
+        }),
+    )
     const allBlockIdMembership = new Map<string, Set<number>>()
     const activeBlockIdMembership = new Map<string, Set<number>>()
     for (const [messageId, entry] of messagesState.byMessageId) {
@@ -185,13 +209,12 @@ export function syncCompressionMessageMembership(
         activeBlockIdMembership.set(messageId, new Set(entry.activeBlockIds))
     }
 
-    const messageById = new Map(messages.map((message) => [message.info.id, message]))
     for (const blockId of messagesState.activeBlockIds) {
         const block = messagesState.blocksById.get(blockId)
         if (!block) continue
         for (const messageId of block.effectiveMessageIds) {
-            const message = messageById.get(messageId)
-            if (!message) continue
+            const source = messageById.get(messageId)
+            if (!source) continue
 
             const entry = messagesState.byMessageId.get(messageId)
             if (entry) {
@@ -209,7 +232,12 @@ export function syncCompressionMessageMembership(
             }
 
             const newEntry = {
-                tokenCount: countAllMessageTokens(message),
+                tokenCount: countAllMessageTokens({
+                    ...source.message,
+                    parts: source.message.parts.filter(
+                        (_, index) => !compressionProtected.has(source.start + index),
+                    ),
+                }),
                 allBlockIds: [blockId],
                 activeBlockIds: [blockId],
             }

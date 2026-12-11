@@ -1,7 +1,12 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { Logger } from "../lib/logger"
-import { resolveCompressionBlockActivity, syncCompressionBlocks } from "../lib/messages/sync"
+import {
+    resolveCompressionBlockActivity,
+    syncCompressionBlocks,
+    syncCompressionBlockMembership,
+} from "../lib/messages/sync"
+import { countAllMessageTokens } from "../lib/token-utils"
 import { createSessionState, type WithParts } from "../lib/state"
 import type { CompressionBlock, PrunedMessageEntry } from "../lib/state/types"
 
@@ -77,6 +82,89 @@ function entrySnapshot(entry: PrunedMessageEntry): PrunedMessageEntry {
         activeBlockIds: [...entry.activeBlockIds],
     }
 }
+
+test("missing coverage measurements exclude recorded lifecycle parts, not their ordinary siblings", () => {
+    for (const sync of [
+        (state: ReturnType<typeof createSessionState>, messages: WithParts[]) =>
+            syncCompressionBlocks(state, new Logger("off"), messages),
+        syncCompressionBlockMembership,
+    ]) {
+        const state = createSessionState()
+        const entry = textMessage("entry")
+        const ordinary = structuredClone(entry)
+        const tool = (callID: string, name: string) =>
+            ({
+                id: callID,
+                messageID: "entry",
+                sessionID,
+                type: "tool",
+                callID,
+                tool: name,
+                state: {
+                    status: "completed",
+                    input: {},
+                    output: "large retained boundary output ".repeat(100),
+                    title: name,
+                    metadata: {},
+                    time: { start: 1, end: 2 },
+                },
+            }) as WithParts["parts"][number]
+        // A same-named but unrecorded call is not granted compression protection.
+        ordinary.parts.push(tool("unrecorded-entry", "enter_housekeeping"))
+        entry.parts = [...ordinary.parts, tool("recorded-entry", "enter_housekeeping")]
+        const leave = textMessage("leave")
+        leave.parts = [tool("recorded-leave", "leave_housekeeping")]
+        state.housekeepingHistory = [
+            {
+                id: "episode",
+                sessionId: sessionID,
+                entryMessageId: "entry",
+                entryCallId: "recorded-entry",
+                entryCreatedAt: 1,
+                sourceMessageIds: [],
+                baseRevision: 0,
+                reference: {
+                    episodeId: "episode",
+                    entry: { kind: "entry", id: "entry" },
+                    checkpoint: { kind: "checkpoint", id: "checkpoint" },
+                },
+                entryCheckpoint: { kind: "checkpoint", id: "checkpoint" },
+                operations: [],
+                completed: {
+                    leaveMessageId: "leave",
+                    leaveCallId: "recorded-leave",
+                    receipt: "done",
+                    commitRevision: 1,
+                    application: { kind: "application", id: "application" },
+                },
+            },
+        ]
+        state.prune.messages.blocksById.set(
+            1,
+            makeBlock({
+                anchorMessageId: "entry",
+                compressMessageId: "leave",
+                effectiveMessageIds: ["entry", "leave"],
+            }),
+        )
+        state.prune.messages.activeBlockIds.add(1)
+        const messages = [entry, leave]
+        const before = structuredClone(messages)
+        sync(state, messages)
+        assert.equal(state.prune.messages.blocksById.get(1)?.active, true)
+        assert.equal(
+            state.prune.messages.byMessageId.get("entry")?.tokenCount,
+            countAllMessageTokens(ordinary),
+        )
+        assert.equal(state.prune.messages.byMessageId.get("leave")?.tokenCount, 0)
+        sync(state, messages)
+        assert.equal(
+            state.prune.messages.byMessageId.get("entry")?.tokenCount,
+            countAllMessageTokens(ordinary),
+        )
+        assert.deepEqual(messages, before)
+    }
+})
 
 test("block activity resolution preserves user deactivation and does not use summary selection", () => {
     const block = makeBlock({

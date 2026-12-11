@@ -1,6 +1,7 @@
 import type { Logger } from "../logger"
 import type { PruneMessagesState, SessionState, WithParts } from "../state"
 import { syncCompressionMessageBlocks } from "../messages/sync"
+import { housekeepingHistoryEntry } from "../housekeeping/episodes"
 import { parseBlockRef } from "../message-ids"
 import { getCurrentParams } from "../token-utils"
 import { saveSessionState } from "../state/persistence"
@@ -121,7 +122,12 @@ export async function handleRecompressCommand(ctx: RecompressCommandContext): Pr
     }
 
     const messagesState = await commandCompressionMessages(state, housekeeping)
-    syncCompressionMessageBlocks(messagesState, logger, messages)
+    syncCompressionMessageBlocks(
+        messagesState,
+        logger,
+        messages,
+        state.housekeepingHistory.map(housekeepingHistoryEntry),
+    )
     const availableMessageIds = new Set(messages.map((msg) => msg.info.id))
 
     if (!targetArg) {
@@ -171,7 +177,12 @@ export async function handleRecompressCommand(ctx: RecompressCommandContext): Pr
         block.deactivatedByBlockId = undefined
     }
 
-    syncCompressionMessageBlocks(messagesState, logger, messages)
+    syncCompressionMessageBlocks(
+        messagesState,
+        logger,
+        messages,
+        state.housekeepingHistory.map(housekeepingHistoryEntry),
+    )
 
     let recompressedMessageCount = 0
     let recompressedTokens = 0

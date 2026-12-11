@@ -10,6 +10,8 @@ import { isMessageWithInfo } from "./shape"
 import type { UserMessage } from "@opencode-ai/sdk/v2"
 import type { CompressionBlock } from "../state/types"
 import { selectProtectedSubagents, renderProtectedSubagents } from "../subagents/protection"
+import { planHousekeepingHistory } from "../housekeeping/history"
+import { housekeepingHistoryEntry } from "../housekeeping/episodes"
 
 const PRUNED_TOOL_OUTPUT_REPLACEMENT =
     "[Output removed to save context - information superseded or no longer needed]"
@@ -178,6 +180,11 @@ const filterCompressedRanges = (
     }
 
     const result: WithParts[] = []
+    const { compressionProtected } = planHousekeepingHistory(
+        messages,
+        state.housekeepingHistory.map(housekeepingHistoryEntry),
+    )
+    let position = 0
     let lastBlockIndex = -1
     let lastProjectedBlock: CompressionBlock | undefined
     let latestEligibleUser: WithParts | null = null
@@ -188,6 +195,8 @@ const filterCompressedRanges = (
 
     for (const msg of messages) {
         const msgId = msg.info.id
+        const start = position
+        position += msg.parts.length
 
         let eligibility = messageEligibility.get(msg)
         if (!eligibility) {
@@ -227,9 +236,11 @@ const filterCompressedRanges = (
             }
         }
 
-        // Skip messages that are in the prune list
+        // Coverage suppresses ordinary payload, not protected lifecycle parts.
         const pruneEntry = state.prune.messages.byMessageId.get(msgId)
         if (pruneEntry && pruneEntry.activeBlockIds.length > 0) {
+            const parts = msg.parts.filter((_, index) => compressionProtected.has(start + index))
+            if (parts.length) result.push({ ...msg, parts })
             continue
         }
 

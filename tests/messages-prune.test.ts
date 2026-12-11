@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
+import type { Part } from "@opencode-ai/sdk/v2"
 import type { PluginConfig } from "../lib/config"
 import { Logger } from "../lib/logger"
 import { prune } from "../lib/messages/prune"
@@ -8,8 +9,14 @@ import type { CompressionBlock } from "../lib/state/types"
 import { wrapCompressedSummary } from "../lib/compress/state"
 import { summaryDocument } from "../lib/summary-text"
 import {
+    HOUSEKEEPING_ENTRY_WITHOUT_COMPRESSION,
+    projectHousekeepingHistory,
+} from "../lib/housekeeping/history"
+import { housekeepingHistoryEntry, type HousekeepingEpisode } from "../lib/housekeeping/episodes"
+import {
     projectContextBlocks,
     injectContextSubagents,
+    prepareModelContext,
     type ModelContextRequest,
 } from "../lib/model-context"
 
@@ -494,4 +501,412 @@ test("prune keeps first-occurrence lookup for a repeated message object", () => 
         messages.map((message) => message.info.id),
         ["user-1", summaries[0]!.info.id, "user-2", summaries[1]!.info.id],
     )
+})
+
+function completedHousekeepingEpisode(): HousekeepingEpisode {
+    return {
+        id: "episode-entry",
+        sessionId: sessionID,
+        entryMessageId: "entry-message",
+        entryCallId: "entry",
+        entryCreatedAt: 1,
+        sourceMessageIds: ["user-1"],
+        baseRevision: 0,
+        reference: {
+            episodeId: "episode-entry",
+            entry: { kind: "entry", id: "entry-1" },
+            checkpoint: { kind: "checkpoint", id: "entry-checkpoint" },
+        },
+        entryCheckpoint: { kind: "checkpoint", id: "entry-checkpoint" },
+        operations: [],
+        completed: {
+            leaveMessageId: "leave-message",
+            leaveCallId: "leave-call",
+            receipt: "maintenance committed",
+            commitRevision: 1,
+            application: { kind: "application", id: "application-1" },
+        },
+    }
+}
+
+function v1TextPart(messageID: string, id: string, text: string): Part {
+    return { id, messageID, sessionID, type: "text", text } as unknown as Part
+}
+
+function v1ToolPart(
+    messageID: string,
+    id: string,
+    callID: string,
+    tool: string,
+    output: string,
+): Part {
+    return {
+        id,
+        messageID,
+        sessionID,
+        type: "tool",
+        tool,
+        callID,
+        state: {
+            status: "completed",
+            input: {},
+            output,
+            title: `raw-${tool}-title`,
+            metadata: {},
+            time: { start: 1, end: 2 },
+        },
+    } as unknown as Part
+}
+
+function v1AssistantMessage(id: string, parts: Part[]): WithParts {
+    return {
+        info: {
+            id,
+            role: "assistant",
+            sessionID,
+            agent: "assistant",
+            time: { created: 1 },
+        } as WithParts["info"],
+        parts,
+    }
+}
+
+function v1HousekeepingCase(options: { covered: boolean; entryFirst?: boolean }) {
+    const state = createSessionState()
+    state.housekeepingHistory = [completedHousekeepingEpisode()]
+    const entry = v1ToolPart(
+        "entry-message",
+        "entry-part",
+        "entry",
+        "enter_housekeeping",
+        "raw entry guidance",
+    )
+    const read = v1ToolPart(
+        "entry-message",
+        "entry-read-part",
+        "entry-read",
+        "read",
+        "entry read output",
+    )
+    const entryParts = [
+        v1TextPart("entry-message", "entry-text", "ordinary entry reasoning"),
+        ...(options.entryFirst === false ? [read, entry] : [entry, read]),
+    ]
+    const messages: WithParts[] = [
+        userMessage("user-1", "model-1"),
+        v1AssistantMessage("entry-message", entryParts),
+        v1AssistantMessage("interior-message", [
+            v1TextPart("interior-message", "interior-text", "interior thinking"),
+            v1ToolPart(
+                "interior-message",
+                "memo-part",
+                "memo-call",
+                "edit_memo",
+                "interior operation detail",
+            ),
+        ]),
+        v1AssistantMessage("leave-message", [
+            v1TextPart("leave-message", "leave-text", "leave thinking"),
+            v1ToolPart(
+                "leave-message",
+                "leave-part",
+                "leave-call",
+                "leave_housekeeping",
+                "raw leave output",
+            ),
+            v1ToolPart("leave-message", "post-part", "post-call", "read", "leave sibling output"),
+        ]),
+        assistantMessage("after-message"),
+    ]
+    if (options.covered) {
+        addSummary(state, 1, "entry-message", "summary of entry work")
+        markPruned(state, "entry-message")
+    }
+    const projected = projectHousekeepingHistory(
+        messages,
+        state.housekeepingHistory.map(housekeepingHistoryEntry),
+    )
+    prune(state, new Logger(false), buildConfig(), projected)
+    return { state, messages: projected }
+}
+
+function v1Tool(messages: WithParts[], callID: string): Part | undefined {
+    return messages
+        .flatMap((message) => message.parts)
+        .find((part) => part.type === "tool" && part.callID === callID)
+}
+
+function v1Output(part: Part | undefined): string | undefined {
+    return part?.type === "tool" && part.state.status === "completed"
+        ? part.state.output
+        : undefined
+}
+
+function v1Title(part: Part | undefined): string | undefined {
+    return part?.type === "tool" && part.state.status === "completed" ? part.state.title : undefined
+}
+
+function v1Visible(messages: WithParts[]): string {
+    return messages
+        .flatMap((message) =>
+            message.parts.map((part) => {
+                if (part.type === "text" || part.type === "reasoning") return part.text
+                if (part.type === "tool" && part.state.status === "completed")
+                    return part.state.output
+                return ""
+            }),
+        )
+        .join("\n")
+}
+
+for (const entryFirst of [true, false])
+    test(`v1 prune preserves the completed entry boundary under coverage of a mixed entry message (${entryFirst ? "entry-first" : "read-first"})`, () => {
+        const { messages } = v1HousekeepingCase({ covered: true, entryFirst })
+        const entry = v1Tool(messages, "entry")
+        assert.ok(entry, "completed entry call must survive coverage of its mixed message")
+        assert.equal(v1Output(entry), HOUSEKEEPING_ENTRY_WITHOUT_COMPRESSION)
+        assert.equal(v1Title(entry), "Housekeeping entry")
+        const leave = v1Tool(messages, "leave-call")
+        assert.ok(leave, "successful leave call must survive")
+        assert.equal(v1Output(leave), "maintenance committed")
+        assert.equal(v1Title(leave), "Housekeeping receipt")
+
+        const visible = v1Visible(messages)
+        assert.doesNotMatch(visible, /ordinary entry reasoning/)
+        assert.equal(v1Tool(messages, "entry-read"), undefined)
+        assert.doesNotMatch(visible, /entry read output/)
+        assert.doesNotMatch(visible, /interior thinking/)
+        assert.doesNotMatch(visible, /interior operation detail/)
+        assert.doesNotMatch(visible, /leave thinking/)
+        assert.equal(v1Tool(messages, "post-call"), undefined)
+        assert.doesNotMatch(visible, /leave sibling output/)
+        assert.match(visible, /assistant after-message/)
+
+        assert.equal(syntheticMessages(messages, "summary of entry work").length, 1)
+        const userIndex = messages.findIndex((message) => message.info.id === "user-1")
+        const summaryIndex = messages.findIndex((message) =>
+            message.info.id.startsWith("msg_dcp_summary"),
+        )
+        const entryIndex = messages.findIndex((message) =>
+            message.parts.some((part) => part.type === "tool" && part.callID === "entry"),
+        )
+        const leaveIndex = messages.findIndex((message) =>
+            message.parts.some((part) => part.type === "tool" && part.callID === "leave-call"),
+        )
+        const afterIndex = messages.findIndex((message) => message.info.id === "after-message")
+        assert.ok(userIndex >= 0 && userIndex < summaryIndex, "summary follows the eligible user")
+        assert.ok(summaryIndex < entryIndex, "summary occupies the original entry anchor slot")
+        assert.ok(summaryIndex < afterIndex, "summary stays before later ordinary content")
+        assert.ok(entryIndex >= 0 && entryIndex < leaveIndex, "entry precedes leave")
+        assert.ok(leaveIndex < afterIndex, "leave precedes later ordinary content")
+
+        const repeat = v1HousekeepingCase({ covered: true, entryFirst })
+        assert.equal(
+            v1Visible(repeat.messages),
+            visible,
+            "repeated fresh projection is deterministic",
+        )
+    })
+
+test("v1 uncovered mixed entry message keeps ordinary entry siblings", () => {
+    const { messages } = v1HousekeepingCase({ covered: false, entryFirst: true })
+    const entry = v1Tool(messages, "entry")
+    assert.equal(v1Output(entry), HOUSEKEEPING_ENTRY_WITHOUT_COMPRESSION)
+    assert.equal(v1Output(v1Tool(messages, "leave-call")), "maintenance committed")
+    const sibling = v1Tool(messages, "entry-read")
+    assert.ok(sibling)
+    assert.equal(v1Output(sibling), "entry read output")
+    const visible = v1Visible(messages)
+    assert.match(visible, /ordinary entry reasoning/)
+    assert.doesNotMatch(visible, /interior thinking/)
+    assert.doesNotMatch(visible, /leave thinking/)
+})
+
+type V2Message = ModelContextRequest["messages"][number]
+type V2Content = V2Message["content"]
+
+function v2Text(text: string): V2Content[number] {
+    return { type: "text", text }
+}
+
+function v2Call(id: string, name: string): V2Content[number] {
+    return { type: "tool-call", id, name, input: {} }
+}
+
+function v2Result(id: string, name: string, value: string): V2Content[number] {
+    return { type: "tool-result", id, name, result: { type: "text", value } }
+}
+
+function v2HousekeepingCase(options: {
+    covered: boolean
+    entryFirst?: boolean
+}): ModelContextRequest {
+    const state = createSessionState()
+    state.housekeepingHistory = [completedHousekeepingEpisode()]
+    const entryContent: V2Content =
+        options.entryFirst === false
+            ? [
+                  v2Text("ordinary entry reasoning"),
+                  v2Call("entry-read", "read"),
+                  v2Call("entry", "enter_housekeeping"),
+              ]
+            : [
+                  v2Text("ordinary entry reasoning"),
+                  v2Call("entry", "enter_housekeeping"),
+                  v2Call("entry-read", "read"),
+              ]
+    const request: ModelContextRequest = {
+        options: {},
+        messages: [
+            { id: "user-1", role: "user", content: [v2Text("user user-1")] },
+            { id: "entry-message", role: "assistant", content: entryContent },
+            {
+                role: "tool",
+                content: [v2Result("entry", "enter_housekeeping", "raw entry guidance")],
+            },
+            { role: "tool", content: [v2Result("entry-read", "read", "entry read output")] },
+            {
+                id: "interior-message",
+                role: "assistant",
+                content: [v2Text("interior thinking"), v2Call("memo-call", "edit_memo")],
+            },
+            {
+                role: "tool",
+                content: [v2Result("memo-call", "edit_memo", "interior operation detail")],
+            },
+            {
+                id: "leave-message",
+                role: "assistant",
+                content: [
+                    v2Text("leave thinking"),
+                    v2Call("leave-call", "leave_housekeeping"),
+                    v2Call("post-call", "read"),
+                ],
+            },
+            {
+                role: "tool",
+                content: [v2Result("leave-call", "leave_housekeeping", "raw leave output")],
+            },
+            { role: "tool", content: [v2Result("post-call", "read", "leave sibling output")] },
+            { id: "after-message", role: "assistant", content: [v2Text("ordinary after")] },
+        ],
+    }
+    if (options.covered) {
+        addSummary(state, 1, "entry-message", "summary of entry work")
+        markPruned(state, "entry-message")
+    }
+    prepareModelContext(request, state.housekeepingHistory.map(housekeepingHistoryEntry))
+    projectContextBlocks(request, state, new Logger(false), buildConfig())
+    return request
+}
+
+function v2CallPart(request: ModelContextRequest, id: string): V2Content[number] | undefined {
+    return request.messages
+        .flatMap((message) => message.content)
+        .find((part) => part.type === "tool-call" && part.id === id)
+}
+
+function v2ResultValue(request: ModelContextRequest, id: string): string | undefined {
+    const part = request.messages
+        .flatMap((message) => message.content)
+        .find((candidate) => candidate.type === "tool-result" && candidate.id === id)
+    return part?.type === "tool-result" && part.result.type === "text"
+        ? part.result.value
+        : undefined
+}
+
+function v2Visible(request: ModelContextRequest): string {
+    return request.messages
+        .flatMap((message) =>
+            message.content.map((part) => {
+                if (part.type === "text") return part.text
+                if (part.type === "tool-call") return `${part.id}:${part.name}`
+                if (part.type === "tool-result")
+                    return part.result.type === "text" ? part.result.value : ""
+                return ""
+            }),
+        )
+        .join("\n")
+}
+
+for (const entryFirst of [true, false])
+    test(`v2 block projection preserves the completed entry boundary across split messages (${entryFirst ? "entry-first" : "read-first"})`, () => {
+        const request = v2HousekeepingCase({ covered: true, entryFirst })
+        const entry = v2CallPart(request, "entry")
+        assert.ok(entry, "completed entry call must survive coverage of its mixed message")
+        assert.equal(entry.type === "tool-call" ? entry.name : undefined, "enter_housekeeping")
+        assert.equal(v2ResultValue(request, "entry"), HOUSEKEEPING_ENTRY_WITHOUT_COMPRESSION)
+        const leave = v2CallPart(request, "leave-call")
+        assert.ok(leave, "successful leave call must survive")
+        assert.equal(leave.type === "tool-call" ? leave.name : undefined, "leave_housekeeping")
+        assert.equal(v2ResultValue(request, "leave-call"), "maintenance committed")
+
+        const visible = v2Visible(request)
+        assert.equal(v2CallPart(request, "entry-read"), undefined)
+        assert.equal(v2ResultValue(request, "entry-read"), undefined)
+        assert.doesNotMatch(visible, /ordinary entry reasoning/)
+        assert.doesNotMatch(visible, /entry read output/)
+        assert.doesNotMatch(visible, /interior thinking/)
+        assert.doesNotMatch(visible, /interior operation detail/)
+        assert.doesNotMatch(visible, /leave thinking/)
+        assert.equal(v2CallPart(request, "post-call"), undefined)
+        assert.doesNotMatch(visible, /leave sibling output/)
+        assert.match(visible, /ordinary after/)
+
+        const summaries = request.messages.filter((message) =>
+            message.id?.startsWith("msg_dcp_block_"),
+        )
+        assert.equal(summaries.length, 1)
+        assert.match(JSON.stringify(summaries[0]), /summary of entry work/)
+
+        const userIndex = request.messages.findIndex((message) => message.id === "user-1")
+        const summaryIndex = request.messages.findIndex((message) =>
+            message.id?.startsWith("msg_dcp_block_"),
+        )
+        const entryIndex = request.messages.findIndex((message) =>
+            message.content.some((part) => part.type === "tool-call" && part.id === "entry"),
+        )
+        const leaveIndex = request.messages.findIndex((message) =>
+            message.content.some((part) => part.type === "tool-call" && part.id === "leave-call"),
+        )
+        const afterIndex = request.messages.findIndex((message) => message.id === "after-message")
+        assert.ok(userIndex >= 0 && userIndex < summaryIndex, "summary follows the eligible user")
+        assert.ok(summaryIndex < entryIndex, "summary occupies the original entry anchor slot")
+        assert.ok(summaryIndex < afterIndex, "summary stays before later ordinary content")
+        assert.ok(entryIndex >= 0 && entryIndex < leaveIndex, "entry precedes leave")
+        assert.ok(leaveIndex < afterIndex, "leave precedes later ordinary content")
+
+        const repeat = v2HousekeepingCase({ covered: true, entryFirst })
+        assert.equal(v2Visible(repeat), visible, "repeated fresh projection is deterministic")
+    })
+
+test("v2 uncovered mixed entry message keeps ordinary entry siblings across split messages", () => {
+    const request = v2HousekeepingCase({ covered: false, entryFirst: true })
+    assert.equal(v2ResultValue(request, "entry"), HOUSEKEEPING_ENTRY_WITHOUT_COMPRESSION)
+    assert.equal(v2ResultValue(request, "leave-call"), "maintenance committed")
+    assert.ok(v2CallPart(request, "entry-read"))
+    assert.equal(v2ResultValue(request, "entry-read"), "entry read output")
+    const visible = v2Visible(request)
+    assert.match(visible, /ordinary entry reasoning/)
+    assert.doesNotMatch(visible, /interior thinking/)
+    assert.doesNotMatch(visible, /leave thinking/)
+})
+
+test("v2 block projection removes empty covered containers after handling their summary anchor", () => {
+    const state = createSessionState()
+    addSummary(state, 1, "empty-anchor", "Summary at empty source slot.")
+    markPruned(state, "empty-anchor")
+    const request: ModelContextRequest = {
+        options: {},
+        messages: [
+            { id: "user", role: "user", content: [{ type: "text", text: "Continue" }] },
+            { id: "empty-anchor", role: "assistant", content: [] },
+        ],
+    }
+    projectContextBlocks(request, state, new Logger(false), buildConfig())
+    assert.equal(
+        request.messages.some((message) => message.id === "empty-anchor"),
+        false,
+    )
+    assert.match(v2Visible(request), /Summary at empty source slot\./)
 })

@@ -91,8 +91,22 @@ test("entry freezes an ordinary prefix in the same message as its boundary call"
         /Investigate the parser boundary\./,
     )
     await h.leave()
-    assert.match(visibleText(await h.render()), /Mixed-boundary source summary\./)
-    assert.doesNotMatch(visibleText(await h.render()), /Investigate the parser boundary\./)
+    const rendered = await h.render()
+    const text = visibleText(rendered)
+    assert.equal(text.match(/Mixed-boundary source summary\./g)?.length, 1)
+    assert.doesNotMatch(text, /Investigate the parser boundary\./)
+    const tools = rendered
+        .flatMap((message) => message.parts)
+        .filter((part) => part.type === "tool")
+    const entryPart = tools.find((part) => part.callID === "mixed-entry")
+    const leavePart = tools.find((part) => part.tool === "leave_housekeeping")
+    assert.ok(entryPart?.state.status === "completed" && entryPart.state.output.length > 0)
+    assert.ok(leavePart?.state.status === "completed" && leavePart.state.output.length > 0)
+    const alias = h.ctx.state.messageIds.byRawId.get(boundaryMessage.info.id)
+    assert.ok(alias)
+    const ordinaryTag = new RegExp(`<dcp-message-id[^>]*>${alias}</dcp-message-id>`)
+    assert.doesNotMatch(entryPart.state.output, ordinaryTag)
+    assert.doesNotMatch(leavePart.state.output, ordinaryTag)
 })
 
 test("compress range preserves protected prompt information in draft and committed summaries", async (t) => {
