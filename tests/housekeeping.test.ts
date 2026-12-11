@@ -73,6 +73,7 @@ test("enter returns existing uncovered ranges and actionable housekeeping guidan
 
     assert.match(guidance, /m0001[\s\S]*m0004/)
     assert.match(guidance, /4 messages/)
+    assert.match(guidance, /Eligible messages: 4; estimated tokens: \d+\./)
     assert.match(
         guidance,
         /UNCOVERED MESSAGE RANGES[^\n]*\n(?:- [^\n]*\n)+\nThese messages are already in your context; do not recall them\.\n\nEligible messages:/,
@@ -97,6 +98,21 @@ test("entry with no remaining eligible messages returns guidance and an empty ra
     assert.match(guidance, /no.*(uncovered|eligible)|(?:uncovered|eligible).*none/i)
     assert.match(guidance, /leave_housekeeping/)
     assert.doesNotMatch(guidance, /m0001\s*→\s*m0004/)
+    assert.match(guidance, /Eligible messages: 0; estimated tokens: 0\./)
+    await h.leave({ force: true })
+    h.assertSessionReads()
+})
+
+test("entry counts only the messages in its remaining uncovered ranges", async (t) => {
+    const h = await createHousekeepingHarness(t)
+    await h.enter()
+    await stageBlock(h, "Earlier parser findings.", "m0001", "m0002")
+    await h.leave()
+
+    const guidance = await h.enter()
+
+    assert.match(guidance, /m0003\s*→\s*m0004: 2 messages/)
+    assert.match(guidance, /Eligible messages: 2; estimated tokens: \d+\./)
     await h.leave({ force: true })
     h.assertSessionReads()
 })

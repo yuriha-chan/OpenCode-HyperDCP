@@ -283,7 +283,6 @@ export function buildEntryGuidance(
     assignMessageRefs(state, messages)
     const ranges = findUncoveredRanges(state, messages)
     const rangeText = formatUncoveredRanges(ranges, state.prune.messages.blocksById)
-    const sourceMessageIds = messages.map((message) => message.info.id)
     const priorityGuidance =
         config?.compress.mode === "message"
             ? renderMessagePriorityGuidance(
@@ -305,7 +304,7 @@ export function buildEntryGuidance(
         rangeText ||
             "No eligible uncovered ranges are available. Memo and summary maintenance can still be performed.",
         rangeText ? "These messages are already in your context; do not recall them." : "",
-        `Eligible messages: ${sourceMessageIds.length}; estimated tokens: ${ranges.reduce((sum, range) => sum + range.tokenEstimate, 0)}.`,
+        `Eligible messages: ${ranges.reduce((sum, range) => sum + range.messageCount, 0)}; estimated tokens: ${ranges.reduce((sum, range) => sum + range.tokenEstimate, 0)}.`,
         "Use compress, edit_memo, edit_summary, append_summary, rewrite_summary, toggle_summary_version, and expand_block to stage changes. Complete all intended memo, compression, and summary work across every affected block before calling leave_housekeeping once to publish the accumulated draft.",
     ]
         .filter(Boolean)
