@@ -4,7 +4,12 @@ import type { ToolContext as V2ToolContext } from "@opencode/plugin/promise/tool
 import server from "./index"
 import { buildPriorityMap } from "./lib/messages/priority"
 import { syncCompressionBlockMembership } from "./lib/messages/sync"
-import { prepareSkillLoad, recordSkillLoad, unloadSkill } from "./lib/skills"
+import {
+    observeSkillAttachments,
+    prepareSkillLoad,
+    recordSkillLoad,
+    unloadSkill,
+} from "./lib/skills"
 import { compressMessages, renderCompressMessageDescription } from "./lib/compress/message"
 import { compressRanges, renderCompressRangeDescription } from "./lib/compress/range"
 import type {
@@ -89,6 +94,7 @@ import {
     isOwnedDisplayOnlyMessage,
     v2SessionTodos,
     normalizeV2History,
+    preparedSkillAttachments,
     type V2PermissionRule,
     type V2SessionInfo,
     type V2SessionMessage,
@@ -279,13 +285,15 @@ const definition = {
             sessionID: string,
             toolName?: string,
         ): Promise<WithParts[]> => {
-            const { isSubAgent, messages } = await loadV2Session(sessionID, toolName)
-            return reconcileSessionHistory(
+            const { isSubAgent, messages, v2Messages } = await loadV2Session(sessionID, toolName)
+            const reconciled = await reconcileSessionHistory(
                 { state, logger, config },
                 sessionID,
                 messages,
                 async () => isSubAgent,
             )
+            await observeSkillAttachments({ state, logger }, preparedSkillAttachments(v2Messages))
+            return reconciled
         }
         await session.hook("context", async (request) => {
             if (!request.sessionID) {
@@ -304,6 +312,10 @@ const definition = {
                     logger,
                     messages,
                     config.manualMode.enabled,
+                )
+                await observeSkillAttachments(
+                    { state, logger },
+                    preparedSkillAttachments(v2Messages),
                 )
                 syncCompressionBlockMembership(state, messages)
                 await syncSubagentExecutions(state, logger, v2SubagentObservations(v2Messages))

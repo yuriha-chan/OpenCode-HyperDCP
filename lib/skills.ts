@@ -51,15 +51,42 @@ function validateNativeResult(value: unknown): SkillResult {
 
 type SkillOperationContext = Pick<SharedOperationContext, "state" | "logger" | "refreshSession">
 
+function upsertLoadedSkill(skills: SkillContext[], record: SkillContext): void {
+    const index = skills.findIndex((entry) => entry.name === record.name)
+    if (index >= 0) skills[index] = record
+    else skills.push(record)
+}
+
 async function publishLoadedSkills(
     ctx: Pick<SkillOperationContext, "state" | "logger">,
     skills: SkillContext[],
+    observedSkillAttachments = ctx.state.observedSkillAttachments,
 ): Promise<void> {
     const candidate = structuredClone(ctx.state)
     candidate.loadedSkills = structuredClone(skills)
+    candidate.observedSkillAttachments = [...observedSkillAttachments]
     await saveSessionStateStrict(candidate, ctx.logger)
     ctx.state.loadedSkills = candidate.loadedSkills
+    ctx.state.observedSkillAttachments = candidate.observedSkillAttachments
     ctx.state.revision = candidate.revision
+}
+
+export async function observeSkillAttachments(
+    ctx: Pick<SkillOperationContext, "state" | "logger">,
+    records: readonly SkillContext[],
+): Promise<void> {
+    return withSessionCoordinator(ctx.state, async () => {
+        const observed = new Set(ctx.state.observedSkillAttachments)
+        const loaded = [...ctx.state.loadedSkills]
+        for (const record of records) {
+            if (observed.has(record.callId)) continue
+            observed.add(record.callId)
+            upsertLoadedSkill(loaded, record)
+        }
+        if (observed.size === ctx.state.observedSkillAttachments.length) return
+        // Keep observation receipts after unload/reload; publish them with the load atomically.
+        await publishLoadedSkills(ctx, loaded, [...observed])
+    })
 }
 
 export function createSkillToolDefinitionHandler(_ctx: ToolContext) {
@@ -159,9 +186,7 @@ export async function recordSkillLoad(
             metadata: structuredClone(result.metadata),
         }
         const skills = [...ctx.state.loadedSkills]
-        const index = skills.findIndex((entry) => entry.name === args.name)
-        if (index >= 0) skills[index] = record
-        else skills.push(record)
+        upsertLoadedSkill(skills, record)
         await publishLoadedSkills(ctx, skills)
     })
 }

@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url"
 import type { Plugin } from "@opencode/plugin"
-import type { WithParts } from "./state"
+import type { SkillContext, WithParts } from "./state"
 
 export type V2SessionInfo = Awaited<ReturnType<Plugin.Context["session"]["get"]>>
 export type V2PermissionRule = NonNullable<V2SessionInfo["permissions"]>[number]
@@ -31,6 +31,39 @@ type UserInfo = Extract<WithParts["info"], { role: "user" }>
 type CorePart = WithParts["parts"][number]
 type CoreToolPart = Extract<CorePart, { type: "tool" }>
 type CoreToolState = CoreToolPart["state"]
+
+function preparedUserSkills(message: V2UserMessage) {
+    const seen = new Set<string>()
+    return (message.skills ?? []).flatMap((skill) => {
+        if (
+            typeof skill.id !== "string" ||
+            !skill.id ||
+            typeof skill.name !== "string" ||
+            !skill.name ||
+            typeof skill.text !== "string" ||
+            !skill.text.trim() ||
+            seen.has(skill.id)
+        )
+            return []
+        seen.add(skill.id)
+        return [{ id: skill.id, name: skill.name, text: skill.text }]
+    })
+}
+
+export function preparedSkillAttachments(messages: readonly V2SessionMessage[]): SkillContext[] {
+    return messages.flatMap((message) =>
+        message.type !== "user"
+            ? []
+            : preparedUserSkills(message).map((skill) => ({
+                  name: skill.name,
+                  callId: `hyperdcp:attachment:${JSON.stringify([message.id, skill.id])}`,
+                  input: { id: skill.id },
+                  title: skill.name,
+                  output: skill.text,
+                  metadata: { name: skill.name },
+              })),
+    )
+}
 
 function partId(messageID: string, index: number): string {
     return `${messageID}:part:${index}`
@@ -281,6 +314,16 @@ function userAttachmentParts(message: V2SessionMessage, sessionID: string): Core
     })
 }
 
+function preparedSkillParts(message: V2UserMessage, sessionID: string): CorePart[] {
+    return preparedUserSkills(message).map((skill) => ({
+        id: `${message.id}:skill:${JSON.stringify(skill.id)}`,
+        sessionID,
+        messageID: message.id,
+        type: "text",
+        text: skill.text,
+    }))
+}
+
 export function normalizeV2History(messages: V2SessionMessage[], sessionID: string): WithParts[] {
     return messages.flatMap((message): WithParts[] => {
         const created = message.time?.created ?? 0
@@ -290,6 +333,7 @@ export function normalizeV2History(messages: V2SessionMessage[], sessionID: stri
                 {
                     info: userInfo(message, sessionID),
                     parts: [
+                        ...(message.type === "user" ? preparedSkillParts(message, sessionID) : []),
                         {
                             id: partId(message.id, 0),
                             sessionID,

@@ -135,6 +135,7 @@ export interface SessionState {
     systemPromptTokens: number | undefined
     protectedRefs: Set<string>
     loadedSkills: SkillContext[]
+    observedSkillAttachments: string[]
     protectedSkills: SkillContext[]
     subagentExecutions: SubagentExecution[]
     memo: Memo | null

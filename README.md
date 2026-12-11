@@ -164,13 +164,13 @@ A per-session memo that survives compaction and can be edited with **Edit (e)**,
 
 ### Skills — immediate loading, stable protected context
 
-The native `skill` tool still loads skills through OpenCode. A successful load immediately marks the skill loaded; loading it again fails unless `force: true` is supplied. A failed load leaves it unloaded, including a failed forced reload. `unload_skill` removes a skill from the loaded list. Both tools are allowed during housekeeping, subject to OpenCode permissions, and entry guidance lists the loaded skills.
+The native `skill` tool still loads skills through OpenCode. A successful load immediately marks the skill loaded; loading it again fails unless `force: true` is supplied. A failed load leaves it unloaded, including a failed forced reload. `unload_skill` removes a skill from the loaded list. Both tools are allowed during housekeeping, subject to OpenCode permissions, and entry guidance lists the loaded skills. In OpenCode V2, skills successfully attached to user messages with `@` also enter the same loaded list.
 
 The protected list is separate: only a successful `leave_housekeeping` copies the loaded list into it. Protected skill calls and results are injected immediately after the memo, or at the same context anchor when there is no memo. Loading or unloading during housekeeping does not change that injected prefix until leave succeeds. Reverting housekeeping restores its protected list without rolling back immediate loaded status. Skill management alone does not satisfy the leave guard.
 
 Open **DCP Skills** (`/dcp-tui-skills`) to inspect the current session's loaded list. Each row shows its name/title and status: **in context** means loaded but not protected; **injected** means loaded and protected. The list updates when loaded or protected state changes, without waiting for housekeeping leave to reflect a load or unload. It is read-only and does not list the host's entire skill inventory.
 
-Skills are not blanket-protected by default. Unloading stops the protected injection after the next successful leave; original skill messages remain in history and can be compressed normally. Explicit `protectedTools` configuration is still respected. Existing sessions start with both lists empty rather than inferring loads from old tool calls. Skill lifecycle tracking uses each host's native tool interfaces.
+Skills are not blanket-protected by default. Unloading stops the protected injection after the next successful leave; original skill messages remain in history and can be compressed normally. Explicit `protectedTools` configuration is still respected. Old tool calls do not infer loaded status. Skill lifecycle tracking uses native tool interfaces and V2's structured prepared attachments.
 
 ### Refresh — committed state without losing your place
 

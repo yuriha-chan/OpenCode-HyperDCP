@@ -132,6 +132,30 @@ for (const kind of ["uri", "inline"] as const) {
     })
 }
 
+test("v2 prepared skill text leads the user prompt and missing-text duplicates are omitted", () => {
+    const skillText = '<skill_content name="report">\nFULL_PREPARED_REPORT_BODY\n</skill_content>'
+    const v2Messages = [
+        {
+            id: "msg_prepared_skill",
+            type: "user",
+            text: "Follow the report skill.",
+            skills: [
+                { id: "report", name: "Report", text: skillText },
+                { id: "report", name: "Report" },
+                { id: "empty", name: "Empty" },
+            ],
+        },
+    ]
+    const original = structuredClone(v2Messages)
+    const messages = normalizeV2History(v2Messages, "ses_prepared_skill")
+    const text = visibleText(messages)
+    assert.ok(text.includes("FULL_PREPARED_REPORT_BODY"))
+    assert.ok(text.indexOf("FULL_PREPARED_REPORT_BODY") < text.indexOf("Follow the report skill."))
+    assert.equal(text.split("FULL_PREPARED_REPORT_BODY").length - 1, 1)
+    assert.doesNotMatch(text, /Empty/)
+    assert.deepEqual(v2Messages, original)
+})
+
 for (const mime of ["image/png", "application/pdf"]) {
     test(`v2 ${mime} attachments preserve media and readable file locations`, async (t) => {
         const data = Buffer.from("BINARY_PAYLOAD_NOT_RECALL_TEXT").toString("base64")
