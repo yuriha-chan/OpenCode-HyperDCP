@@ -2,6 +2,7 @@ import type { ToolContext } from "../compress/types"
 import { withSessionCoordinator } from "./coordinator"
 import { activeHousekeepingEpisode, loadAndReconcileSession } from "./state"
 import type { GuardOperationContext } from "./types"
+import { isHousekeepingToolName } from "./history"
 
 export interface ToolExecutionInput {
     tool: string
@@ -35,6 +36,17 @@ function isBuiltinTool(name: string): boolean {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+export function containsOrdinaryTool(toolName: string, args: unknown): boolean {
+    if (!DISPATCH_TOOLS.has(toolName)) return !isHousekeepingToolName(toolName)
+    if (!isRecord(args) || !Array.isArray(args.tool_uses)) return false
+    return args.tool_uses.some(
+        (child) =>
+            isRecord(child) &&
+            typeof child.recipient_name === "string" &&
+            containsOrdinaryTool(child.recipient_name, child.parameters),
+    )
 }
 
 function assertNoParallelTransition(toolName: string, args: Record<string, unknown>): void {

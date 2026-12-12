@@ -1,6 +1,10 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { createHousekeepingHarness, visibleText } from "./helpers/housekeeping"
+import {
+    addOrdinaryWorkAfterLeave,
+    createHousekeepingHarness,
+    visibleText,
+} from "./helpers/housekeeping"
 
 test("compression notifications increment by tool call across range and message modes", async (t) => {
     for (const mode of ["range", "message"] as const) {
@@ -43,6 +47,7 @@ test("compression notifications increment by tool call across range and message 
                 const stagedContext = visibleText(await h.render())
                 assert.doesNotMatch(stagedContext, new RegExp(`Summary ${index + 1}\\.`))
                 await h.leave()
+                addOrdinaryWorkAfterLeave(h, `leave-work-${mode}-${index}`)
                 assert.equal(showToast.mock.callCount(), index + 1)
                 assert.match(
                     showToast.mock.calls[index].arguments[0].body.message,
@@ -79,6 +84,7 @@ test("compression notifications increment across range then message tools in one
     assert.match(rangeReceipt, /committed b\d+ v\d+/i)
     assert.equal(showToast.mock.callCount(), 1)
     assert.match(showToast.mock.calls[0].arguments[0].body.message, /Compression #1/)
+    addOrdinaryWorkAfterLeave(rangeHarness, "range-leave-work")
 
     const messageHarness = await createHousekeepingHarness(t, {
         mode: "message",

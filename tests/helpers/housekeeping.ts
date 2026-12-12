@@ -311,6 +311,30 @@ export async function createHousekeepingHarness(t: TestContext, options: Harness
 
 export type HousekeepingHarness = Awaited<ReturnType<typeof createHousekeepingHarness>>
 
+export function addOrdinaryWorkAfterLeave(h: HousekeepingHarness, callID: string): void {
+    const message = h.history.at(-1)
+    assert.ok(message)
+    assert.ok(
+        message.parts.some((part) => part.type === "tool" && part.tool === "leave_housekeeping"),
+    )
+    message.parts.push({
+        id: `part-${callID}`,
+        messageID: message.info.id,
+        sessionID: h.sessionID,
+        type: "tool",
+        tool: "read",
+        callID,
+        state: {
+            status: "completed",
+            input: { filePath: "src/parser.ts" },
+            output: "Parser implementation reviewed.",
+            title: "read",
+            metadata: {},
+            time: { start: 1, end: 2 },
+        },
+    })
+}
+
 export async function stageBlock(
     h: HousekeepingHarness,
     summary = "Parser findings.",

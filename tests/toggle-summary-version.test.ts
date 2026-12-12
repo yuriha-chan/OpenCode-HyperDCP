@@ -2,12 +2,18 @@ import "./helpers/storage-env"
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
-    commitBlock,
+    addOrdinaryWorkAfterLeave,
+    commitBlock as seedCommittedBlock,
     createHousekeepingHarness,
     stageBlock,
     visibleText,
     type HousekeepingHarness,
 } from "./helpers/housekeeping"
+
+async function commitBlock(h: HousekeepingHarness, summary?: string): Promise<void> {
+    await seedCommittedBlock(h, summary)
+    addOrdinaryWorkAfterLeave(h, `commit-work-${h.history.length}`)
+}
 
 async function contextText(h: HousekeepingHarness): Promise<string> {
     return visibleText(

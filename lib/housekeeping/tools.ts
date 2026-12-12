@@ -20,9 +20,10 @@ import { housekeepingHistoryEntry } from "./episodes"
 import { createHousekeepingRepository, type HousekeepingEntry } from "./repository"
 import type { CompressionReport, HousekeepingStaging } from "./staging"
 import { persistHousekeepingCommit } from "./commit"
+import { containsOrdinaryTool } from "./guard"
 
 export const ENTER_HOUSEKEEPING_DESCRIPTION =
-    "Enter housekeeping mode and return eligible ranges and maintenance guidance. Keep the mode active for the entire maintenance pass: memo updates, planned compression, and all summary edits across affected blocks. Call leave_housekeeping only after completing all intended changes."
+    "Enter housekeeping mode and return eligible ranges and maintenance guidance. Keep the mode active for the entire maintenance pass: memo updates, planned compression, and all summary edits across affected blocks. Call leave_housekeeping only after completing all intended changes. After a successful leave, run an ordinary non-housekeeping tool or wait for a new user message before entering again; assistant text, reasoning, and housekeeping reads do not permit re-entry."
 
 export const LEAVE_HOUSEKEEPING_DESCRIPTION =
     "Commit the accumulated housekeeping draft and exit the mode. Finish all intended memo updates, compression, expansions, rewrites, version changes, and summary edits first. Preserve essential findings from housekeeping, then call leave_housekeeping once to publish all changes together. Do not leave between individual edits or blocks. Reading back the draft is optional."
@@ -50,6 +51,44 @@ function historyEntry(
               (episode) => episode.entryCallId === callId && episode.entryMessageId === messageId,
           )
         : undefined
+}
+
+function assertWorkSinceLastLeave(
+    state: SessionState,
+    messages: readonly WithParts[],
+    context: ToolExecutionContext,
+): void {
+    const leaves = new Map<string, Set<string>>()
+    for (const episode of state.housekeepingHistory) {
+        if (episode.sessionId !== context.sessionID || episode.reverted || !episode.completed)
+            continue
+        const { leaveMessageId, leaveCallId } = episode.completed
+        const calls = leaves.get(leaveMessageId) ?? new Set<string>()
+        calls.add(leaveCallId)
+        leaves.set(leaveMessageId, calls)
+    }
+    let needsWork = false
+    // Raw source order matters, including sibling calls within one message.
+    // Stop at this entry so later work cannot authorize an earlier invocation.
+    scan: for (const message of messages) {
+        if (message.info.role === "user") needsWork = false
+        for (const part of message.parts) {
+            if (part.type !== "tool") continue
+            if (message.info.id === context.messageID && part.callID === context.callID) break scan
+            if (leaves.get(message.info.id)?.has(part.callID)) {
+                needsWork = true
+            } else if (
+                containsOrdinaryTool(part.tool, part.state.input) &&
+                (part.state.status === "completed" || part.state.status === "error")
+            ) {
+                needsWork = false
+            }
+        }
+    }
+    if (needsWork)
+        throw new Error(
+            "Housekeeping just finished. Run an ordinary tool or wait for a new user message before entering housekeeping again.",
+        )
 }
 
 async function fetchTodoItems(ctx: ToolContext, sessionID: string): Promise<unknown[] | undefined> {
@@ -114,6 +153,7 @@ export async function enterHousekeeping(
             throw new Error("Compression permission is denied.")
         }
 
+        assertWorkSinceLastLeave(ctx.state, messages, toolContext)
         const todos = await fetchTodos(toolContext.sessionID, messages)
 
         const historyEntries = ctx.state.housekeepingHistory.map(housekeepingHistoryEntry)

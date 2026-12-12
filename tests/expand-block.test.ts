@@ -3,13 +3,19 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { wrapCompressedSummary } from "../lib/compress/state"
 import {
-    commitBlock,
+    addOrdinaryWorkAfterLeave,
+    commitBlock as seedCommittedBlock,
     createHousekeepingHarness,
     stageBlock,
     visibleText,
     type HousekeepingHarness,
 } from "./helpers/housekeeping"
 import { readWorkingBlock, type HousekeepingBlockEdit } from "../lib/housekeeping/staging-block"
+
+async function commitBlock(h: HousekeepingHarness, summary?: string): Promise<void> {
+    await seedCommittedBlock(h, summary)
+    addOrdinaryWorkAfterLeave(h, `commit-work-${h.history.length}`)
+}
 
 async function contextText(h: HousekeepingHarness): Promise<string> {
     return visibleText(
@@ -268,6 +274,7 @@ test("expand_block rejects overlap with a committed block without publishing pri
     await stageBlock(h)
     await stageBlock(h, "Documented API findings.", "m0004", "m0004")
     await h.leave()
+    addOrdinaryWorkAfterLeave(h, "overlap-leave-work")
     await h.enter()
     await h.run("append_summary", { blockId: 1, text: " Retained pending detail." })
     const firstBefore = await h.versions(1)

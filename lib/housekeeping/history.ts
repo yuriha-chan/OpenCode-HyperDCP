@@ -324,7 +324,7 @@ export function eligibleConversationMessages(
     })
 }
 
-function isHousekeepingToolName(name: string): boolean {
+export function isHousekeepingToolName(name: string): boolean {
     return (
         HOUSEKEEPING_TOOL_NAMES.has(name) ||
         (name.startsWith("functions.") &&

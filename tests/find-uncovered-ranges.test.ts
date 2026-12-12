@@ -5,7 +5,7 @@ import { assignMessageRefs } from "../lib/message-ids"
 import { findUncoveredRanges, formatUncoveredRanges } from "../lib/messages/uncovered"
 import { createSessionState, type WithParts } from "../lib/state"
 import type { CompressionBlock } from "../lib/state/types"
-import { createHousekeepingHarness } from "./helpers/housekeeping"
+import { addOrdinaryWorkAfterLeave, createHousekeepingHarness } from "./helpers/housekeeping"
 
 function block(
     blockId: number,
@@ -224,6 +224,7 @@ test("findUncoveredRanges: completed housekeeping content contributes neither ta
     h.addText("private-range-interior", "Private housekeeping-only token payload. ".repeat(200))
     await h.readMemo()
     await h.leave({ force: true })
+    addOrdinaryWorkAfterLeave(h, "range-leave-work")
 
     const after = findUncoveredRanges(h.ctx.state, h.history)
     assert.deepEqual(after, before)

@@ -21,6 +21,7 @@ import {
 } from "../lib/state"
 import type { CompressionBlock } from "../lib/state/types"
 import {
+    addOrdinaryWorkAfterLeave,
     createHousekeepingHarness,
     stageBlock,
     type HousekeepingHarness,
@@ -680,6 +681,7 @@ test("mid-housekeeping cut rolls protected skills back without rolling loaded sk
     await h.run("enter_housekeeping", {}, { callID: "first-enter" })
     await loadSkill(h, "alpha", "load-alpha")
     await h.run("leave_housekeeping", { force: true }, { callID: "first-leave" })
+    addOrdinaryWorkAfterLeave(h, "first-leave-work")
 
     await h.run("enter_housekeeping", {}, { callID: "second-enter" })
     await loadSkill(h, "beta", "load-beta")
@@ -731,6 +733,7 @@ test("before-entry cut rolls protected skills back and restoration republishes w
     await h.run("enter_housekeeping", {}, { callID: "first-enter" })
     await loadSkill(h, "alpha", "load-alpha")
     await h.run("leave_housekeeping", { force: true }, { callID: "first-leave" })
+    addOrdinaryWorkAfterLeave(h, "first-leave-work")
 
     await h.run("enter_housekeeping", {}, { callID: "second-enter" })
     await loadSkill(h, "beta", "load-beta")
@@ -779,6 +782,7 @@ test("conditional delta merge preserves unrelated protected skill changes", asyn
     await h.run("enter_housekeeping", {}, { callID: "first-enter" })
     await loadSkill(h, "alpha", "load-alpha")
     await h.run("leave_housekeeping", { force: true }, { callID: "first-leave" })
+    addOrdinaryWorkAfterLeave(h, "first-leave-work")
 
     await h.run("enter_housekeeping", {}, { callID: "second-enter" })
     await loadSkill(h, "beta", "load-beta")

@@ -18,12 +18,19 @@ import {
     type WithParts,
 } from "../lib/state"
 import {
-    commitBlock,
+    addOrdinaryWorkAfterLeave,
+    commitBlock as seedCommittedBlock,
     createHousekeepingHarness,
     ordinaryMessage,
     stageBlock,
     visibleText,
+    type HousekeepingHarness,
 } from "./helpers/housekeeping"
+
+async function commitBlock(h: HousekeepingHarness, summary?: string): Promise<void> {
+    await seedCommittedBlock(h, summary)
+    addOrdinaryWorkAfterLeave(h, `commit-work-${h.history.length}`)
+}
 
 function buildConfig(permission: "allow" | "ask" | "deny" = "allow"): PluginConfig {
     return {
@@ -1007,6 +1014,7 @@ test("reverting housekeeping transactions follows surviving transcript prefixes"
     await h.run("edit_memo", { action: "append", textItems: ["Memo A."] }, { callID: "a-memo" })
     await h.run("rewrite_summary", { blockId: 1, summary: "Summary A." }, { callID: "a-rewrite" })
     await h.run("leave_housekeeping", {}, { callID: "a-leave" })
+    addOrdinaryWorkAfterLeave(h, "a-leave-work")
     const transactionA = structuredClone(h.history)
 
     await h.run("enter_housekeeping", {}, { callID: "b-enter" })

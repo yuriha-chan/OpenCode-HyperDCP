@@ -8,12 +8,19 @@ import { PromptStore } from "../lib/prompts/store"
 import { createSessionState, type WithParts } from "../lib/state"
 import type { CompressionBlock } from "../lib/state/types"
 import {
-    commitBlock,
+    addOrdinaryWorkAfterLeave,
+    commitBlock as seedCommittedBlock,
     createHousekeepingHarness,
     ordinaryMessage,
     stageBlock,
     visibleText,
+    type HousekeepingHarness,
 } from "./helpers/housekeeping"
+
+async function commitBlock(h: HousekeepingHarness, summary?: string): Promise<void> {
+    await seedCommittedBlock(h, summary)
+    addOrdinaryWorkAfterLeave(h, `commit-work-${h.history.length}`)
+}
 
 function buildConfig(): PluginConfig {
     return {
@@ -278,6 +285,7 @@ test("message entry prioritizes uncovered messages without suggesting protected 
     await h.enter()
     await stageBlock(h, "Resolved findings.", "m0002")
     await h.leave()
+    addOrdinaryWorkAfterLeave(h, "priority-leave-work")
     const guidance = await h.enter()
     const candidates = guidance.match(/High-priority message IDs[^\n]*/)?.[0]
     assert.ok(candidates, "entry must expose its high-priority candidate list")

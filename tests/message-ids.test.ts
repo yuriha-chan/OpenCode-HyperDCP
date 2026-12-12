@@ -132,7 +132,7 @@ test("housekeeping allocates no references or tags and never backfills interiors
     assert.doesNotMatch(visibleText(active), injectedTag)
 
     await h.leave({ force: true })
-    h.addText("ordinary-after-leave", "Ordinary work resumes.")
+    h.addText("ordinary-after-leave", "Ordinary work resumes.", "user")
     const completed = await h.render()
     assert.doesNotMatch(visibleText(completed), /Private reference work/)
     for (const [id, ref] of ordinaryRefs) {

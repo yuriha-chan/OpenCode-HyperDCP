@@ -15,12 +15,13 @@ import { createEditMemoTool } from "../lib/set-memo"
 import { saveSessionStateStrict, type PersistedSessionState } from "../lib/state/persistence"
 import { readHousekeepingDraft } from "../lib/state/housekeeping-draft-store"
 import { sessionDirectory } from "../lib/state/housekeeping-files"
-import { createSessionState } from "../lib/state"
+import { createSessionState, type WithParts } from "../lib/state"
 import {
     createHousekeepingHarness,
     ordinaryMessage,
     stageBlock,
     visibleText,
+    type HousekeepingHarness,
 } from "./helpers/housekeeping"
 
 async function readPersistedFixture(sessionID: string): Promise<PersistedSessionState> {
@@ -67,6 +68,59 @@ async function assertLeaveGuardRejects(
     assert.equal(h.ctx.state.housekeeping?.reference.episodeId, workspace.reference.episodeId)
 }
 
+function messageForPart(h: HousekeepingHarness, messageID: string): WithParts {
+    let message = h.history.find((entry) => entry.info.id === messageID)
+    if (!message) {
+        message = ordinaryMessage(h.sessionID, messageID, "assistant", "")
+        message.parts = []
+        h.history.push(message)
+    }
+    return message
+}
+
+function appendCompletedToolPart(
+    h: HousekeepingHarness,
+    messageID: string,
+    toolName: string,
+    callID: string,
+    input: Record<string, unknown> = {},
+): void {
+    messageForPart(h, messageID).parts.push({
+        id: `part-${callID}`,
+        messageID,
+        sessionID: h.sessionID,
+        type: "tool",
+        tool: toolName,
+        callID,
+        state: {
+            status: "completed",
+            input,
+            output: `${toolName} completed`,
+            title: toolName,
+            metadata: {},
+            time: { start: 1, end: 2 },
+        },
+    } as WithParts["parts"][number])
+}
+
+function appendReasoningPart(h: HousekeepingHarness, messageID: string, text: string): void {
+    messageForPart(h, messageID).parts.push({
+        id: `part-${messageID}-reasoning`,
+        messageID,
+        sessionID: h.sessionID,
+        type: "reasoning",
+        text,
+        time: { start: 1, end: 2 },
+    } as WithParts["parts"][number])
+}
+
+function assertReentryRejected(error: unknown): boolean {
+    const message = error instanceof Error ? error.message : String(error)
+    assert.match(message, /ordinary tool/i)
+    assert.match(message, /(new )?user message/i)
+    return true
+}
+
 test("enter returns existing uncovered ranges and actionable housekeeping guidance", async (t) => {
     const h = await createHousekeepingHarness(t)
     const guidance = await h.enter()
@@ -93,6 +147,11 @@ test("entry with no remaining eligible messages returns guidance and an empty ra
     await stageBlock(h, "All parser findings.", "m0001", "m0004")
     await h.leave()
 
+    // Ignored user input permits entry but is not a compression target.
+    h.addText("next-pass-user", "Inspect the completed compression.", "user")
+    const userPart = h.history.at(-1)!.parts[0]
+    assert.equal(userPart.type, "text")
+    if (userPart.type === "text") userPart.ignored = true
     const guidance = await h.enter()
 
     assert.match(guidance, /no.*(uncovered|eligible)|(?:uncovered|eligible).*none/i)
@@ -109,10 +168,11 @@ test("entry counts only the messages in its remaining uncovered ranges", async (
     await stageBlock(h, "Earlier parser findings.", "m0001", "m0002")
     await h.leave()
 
+    h.addText("next-pass-user", "Review the remaining parser findings.", "user")
     const guidance = await h.enter()
 
-    assert.match(guidance, /m0003\s*→\s*m0004: 2 messages/)
-    assert.match(guidance, /Eligible messages: 2; estimated tokens: \d+\./)
+    assert.match(guidance, /m0003\s*→\s*m0005: 3 messages/)
+    assert.match(guidance, /Eligible messages: 3; estimated tokens: \d+\./)
     await h.leave({ force: true })
     h.assertSessionReads()
 })
@@ -128,6 +188,7 @@ test("recursive entry rejects without replacing an accumulated memo", async (t) 
     assert.equal(await h.readMemo(), "Keep this draft.")
     await h.leave({ force: true })
     assert.equal(await h.readMemo(), "Keep this draft.")
+    h.addText("next-pass-user", "Inspect the committed memo.", "user")
     await h.enter()
     await h.leave({ force: true })
     h.assertSessionReads()
@@ -177,6 +238,7 @@ test("leaving an empty transaction with force succeeds once and permits another 
     assert.ok(receipt.includes("does not indicate that no compression occurred"))
     assert.ok(receipt.includes("or that compression happened automatically"))
     await assert.rejects(h.leave(), /not.*housekeeping|enter_housekeeping|no.*active/i)
+    h.addText("next-pass-user", "Start another independent maintenance pass.", "user")
     await h.enter()
     await h.guard("read_memo")
     await h.leave({ force: true })
@@ -193,6 +255,7 @@ test("leave reports an unchanged previously committed nested memo", async (t) =>
     })
     await h.leave({ force: true })
 
+    h.addText("next-pass-user", "Inspect the nested memo without changing it.", "user")
     await h.enter()
     const receipt = await h.leave({ force: true })
 
@@ -264,6 +327,7 @@ for (const { name, prepare } of [
             await h.enter()
             await stageBlock(h)
             await h.leave()
+            h.addText("next-pass-user", "Revise the parser summary.", "user")
             await h.enter()
             await h.run("edit_summary", {
                 blockId: 1,
@@ -333,6 +397,7 @@ test("leave guard permits a transaction containing only an expansion", async (t)
     await h.enter()
     await stageBlock(h)
     await h.leave()
+    h.addText("next-pass-user", "Expand the parser findings.", "user")
     await h.enter()
 
     assert.match(await h.run("expand_block", { blockId: 1, endId: "m0004" }), /Expanded block 1/)
@@ -349,6 +414,7 @@ test("leave guard permits a transaction containing only a summary version toggle
     await stageBlock(h)
     await h.leave()
     await h.command("autotoggle on")
+    h.addText("next-pass-user", "Change the selected summary version.", "user")
     await h.enter()
 
     assert.match(
@@ -366,6 +432,7 @@ test("leave guard permits a transaction containing only a decompress command", a
     await h.enter()
     await stageBlock(h)
     await h.leave()
+    h.addText("next-pass-user", "Restore the parser source messages.", "user")
     await h.enter()
     await h.command("decompress 1")
 
@@ -381,6 +448,7 @@ test("leave guard permits a transaction containing only a toggle command", async
     await h.enter()
     await stageBlock(h)
     await h.leave()
+    h.addText("next-pass-user", "Toggle the parser summary.", "user")
     await h.enter()
     await h.command("toggle 1 0")
 
@@ -412,6 +480,7 @@ test("force cannot bypass pending summary buffer validation", async (t) => {
     await h.enter()
     await stageBlock(h)
     await h.leave()
+    h.addText("next-pass-user", "Revise the parser summary.", "user")
     await h.enter()
     await h.run("edit_summary", {
         blockId: 1,
@@ -527,6 +596,7 @@ test("entry replaces the positioned todo topic and its nested notes only in the 
     await h.leave({ force: true })
     h.todo.mock.mockImplementationOnce(async () => ({ data: [{ id: "fresh", status: "pending" }] }))
 
+    h.addText("next-pass-user", "Refresh the task list.", "user")
     await h.enter()
 
     const expected =
@@ -563,6 +633,7 @@ test("an empty todo response clears the existing topic while retaining its posit
     await h.leave({ force: true })
     h.todo.mock.mockImplementationOnce(async () => ({ data: [] }))
 
+    h.addText("next-pass-user", "Refresh the empty task list.", "user")
     await h.enter()
 
     assert.equal(await h.readMemo(), "# Before\nkeep\n# Todo status\n# After\nkeep")
@@ -611,6 +682,7 @@ for (const { name, configure } of [
         await h.leave({ force: true })
         configure(h)
 
+        h.addText("next-pass-user", "Refresh the task list.", "user")
         await h.enter()
 
         assert.equal(await h.readMemo(), "Existing memo.")
@@ -682,6 +754,7 @@ test("session restart reloads referenced open and completed snapshots for revert
     })
     await h.leave({ force: true })
 
+    h.addText("next-pass-user", "Prepare another memo revision.", "user")
     await h.enter()
     await h.run("edit_memo", {
         action: "append",
@@ -878,6 +951,7 @@ test("draft memo inspection does not publish the memo to ordinary model context"
     await stageBlock(h)
     await h.run("edit_memo", { action: "append", textItems: ["Committed parser memo."] })
     await h.leave()
+    h.addText("next-pass-user", "Prepare a draft memo update.", "user")
     await h.enter()
     await h.run("edit_memo", { action: "append", textItems: ["Staged parser memo."] })
     assert.equal(await h.readMemo(), "Committed parser memo.\nStaged parser memo.")
@@ -993,6 +1067,7 @@ test("leave rejects an invalid summary without publishing an otherwise valid mem
     await stageBlock(h, "Committed parser summary.")
     await h.run("edit_memo", { action: "append", textItems: ["Committed parser memo."] })
     await h.leave()
+    h.addText("next-pass-user", "Revise the parser summary and memo.", "user")
     await h.enter()
     await h.run("edit_memo", { action: "append", textItems: ["Staged parser memo."] })
     await h.run("edit_summary", {
@@ -1878,6 +1953,7 @@ for (const failure of ["missing", "corrupt"] as const) {
         const afterA = structuredClone(h.history)
         const episodeAId = h.ctx.state.housekeepingHistory.at(-1)!.id
 
+        h.addText("next-pass-user", "Prepare memo B.", "user")
         await h.enter()
         await h.run("edit_memo", { action: "append", textItems: ["Memo B."] })
         await h.leave({ force: true })
@@ -2262,4 +2338,139 @@ test("application persistence failure leaves staged changes available for a late
     await h.restart()
     assert.equal(await h.readMemo(), memoBefore)
     h.assertSessionReads()
+})
+
+for (const force of [false, true]) {
+    test(`successful ${force ? "forced" : "compression"} leave rejects immediate re-entry without a new episode or draft`, async (t) => {
+        const h = await createHousekeepingHarness(t)
+        await h.enter()
+        if (!force) await stageBlock(h)
+        await h.leave({ force })
+
+        const historyBefore = structuredClone(h.ctx.state.housekeepingHistory)
+        const filesBefore = (await fsPromises.readdir(sessionDirectory(h.sessionID))).sort()
+        await assert.rejects(h.enter(), assertReentryRejected)
+
+        assert.equal(h.ctx.state.housekeeping, null)
+        assert.deepEqual(h.ctx.state.housekeepingHistory, historyBefore)
+        assert.deepEqual(
+            (await fsPromises.readdir(sessionDirectory(h.sessionID))).sort(),
+            filesBefore,
+        )
+    })
+}
+
+test("assistant text, reasoning, and housekeeping reads after leave do not unlock re-entry", async (t) => {
+    const h = await createHousekeepingHarness(t)
+    await h.enter()
+    await h.leave({ force: true })
+
+    h.addText("post-leave-assistant", "Housekeeping looks complete.", "assistant")
+    appendReasoningPart(h, "post-leave-assistant", "No further maintenance is needed.")
+    await h.readMemo()
+
+    await assert.rejects(h.enter(), assertReentryRejected)
+    assert.equal(h.ctx.state.housekeeping, null)
+})
+
+for (const ordinaryChild of [false, true]) {
+    test(`parallel dispatch with ${ordinaryChild ? "ordinary work unlocks" : "only housekeeping reads does not unlock"} re-entry`, async (t) => {
+        const h = await createHousekeepingHarness(t)
+        await h.enter()
+        await h.leave({ force: true })
+        appendCompletedToolPart(h, "post-leave-parallel", "multi_tool_use.parallel", "parallel", {
+            tool_uses: [
+                { recipient_name: "functions.read_memo", parameters: {} },
+                {
+                    recipient_name: ordinaryChild ? "functions.read" : "functions.read_memo",
+                    parameters: {},
+                },
+            ],
+        })
+
+        if (ordinaryChild) {
+            assert.match(await h.enter(), /HOUSEKEEPING ENTRY/)
+            await h.leave({ force: true })
+        } else {
+            await assert.rejects(h.enter(), assertReentryRejected)
+        }
+    })
+}
+
+test("an ordinary tool after leave unlocks re-entry", async (t) => {
+    const h = await createHousekeepingHarness(t)
+    await h.enter()
+    await h.leave({ force: true })
+
+    appendCompletedToolPart(h, "post-leave-read", "read", "post-leave-read-call")
+
+    const guidance = await h.enter()
+    assert.match(guidance, /HOUSEKEEPING ENTRY/)
+    await h.leave({ force: true })
+})
+
+test("an ordinary tool after the leave part in the same message unlocks re-entry", async (t) => {
+    const h = await createHousekeepingHarness(t)
+    await h.enter()
+    await h.run(
+        "leave_housekeeping",
+        { force: true },
+        { messageID: "shared-post-leave", callID: "shared-post-leave-call" },
+    )
+    appendCompletedToolPart(h, "shared-post-leave", "read", "shared-post-leave-read")
+
+    const guidance = await h.enter()
+    assert.match(guidance, /HOUSEKEEPING ENTRY/)
+    await h.leave({ force: true })
+})
+
+test("an ordinary tool before the leave part in the same message does not unlock re-entry", async (t) => {
+    const h = await createHousekeepingHarness(t)
+    await h.enter()
+    appendCompletedToolPart(h, "shared-pre-leave", "read", "shared-pre-leave-read")
+    await h.run(
+        "leave_housekeeping",
+        { force: true },
+        { messageID: "shared-pre-leave", callID: "shared-pre-leave-call" },
+    )
+
+    await assert.rejects(h.enter(), assertReentryRejected)
+})
+
+test("a later user message unlocks re-entry", async (t) => {
+    const h = await createHousekeepingHarness(t)
+    await h.enter()
+    await h.leave({ force: true })
+
+    h.addText("post-leave-user", "Continue with the next task.", "user")
+
+    const guidance = await h.enter()
+    assert.match(guidance, /HOUSEKEEPING ENTRY/)
+    await h.leave({ force: true })
+})
+
+test("restart preserves rejection of re-entry without intervening work", async (t) => {
+    const h = await createHousekeepingHarness(t)
+    await h.enter()
+    await h.leave({ force: true })
+
+    await h.restart()
+
+    await assert.rejects(h.enter(), assertReentryRejected)
+})
+
+test("replaying the original entry call after leave returns cached guidance instead of a re-entry rejection", async (t) => {
+    const h = await createHousekeepingHarness(t)
+    const identity = { callID: "entry-replay-call", messageID: "entry-replay-message" }
+    const guidance = await h.run("enter_housekeeping", {}, identity)
+    await h.run(
+        "leave_housekeeping",
+        { force: true },
+        { messageID: "leave-replay-message", callID: "leave-replay-call" },
+    )
+
+    const replay = await h.run("enter_housekeeping", {}, identity)
+
+    assert.equal(replay, guidance)
+    assert.match(replay, /HOUSEKEEPING ENTRY/)
 })

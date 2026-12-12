@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import test, { type TestContext } from "node:test"
 import { normalizeV2History } from "../lib/v2-session"
 import {
+    addOrdinaryWorkAfterLeave,
     createHousekeepingHarness,
     ordinaryMessage,
     stageBlock,
@@ -668,6 +669,7 @@ test("recall sees expanded draft coverage while ordinary context keeps committed
     await h.enter()
     await stageBlock(h, "Auth request.", "m0001", "m0001")
     await h.leave()
+    addOrdinaryWorkAfterLeave(h, "expanded-recall-leave-work")
     await h.enter()
     await h.run("expand_block", { blockId: 1, endId: "m0003" })
     const result = await h.run("recall_compressed", {

@@ -19,7 +19,8 @@ import { readStagedBlock, readStagedBlocks } from "../lib/housekeeping/reads"
 import type { WorkingBlock } from "../lib/housekeeping/staging-block"
 import { wrapCompressedSummary } from "../lib/summary-text"
 import {
-    commitBlock,
+    addOrdinaryWorkAfterLeave,
+    commitBlock as seedCommittedBlock,
     createHousekeepingHarness,
     ordinaryMessage,
     stageBlock,
@@ -29,6 +30,13 @@ import {
     hasExplicitToolPermission,
     resolveEffectiveCompressPermission,
 } from "../lib/host-permissions"
+
+type HostHarness = Awaited<ReturnType<typeof createHousekeepingHarness>>
+
+async function commitBlock(h: HostHarness, summary?: string): Promise<void> {
+    await seedCommittedBlock(h, summary)
+    addOrdinaryWorkAfterLeave(h, `commit-work-${h.history.length}`)
+}
 
 async function createServerHooks(t: TestContext, permission = "allow") {
     const h = await createHousekeepingHarness(t)
@@ -1596,6 +1604,7 @@ async function seedCommittedMemo(
         { force: true },
         { messageID: `msg_leave_${suffix}`, callID: `call_leave_${suffix}` },
     )
+    addOrdinaryWorkAfterLeave(h, `leave-work-${suffix}`)
 }
 
 async function seedCompressedMemoFixture(
@@ -1625,6 +1634,7 @@ async function seedCompressedMemoFixture(
         {},
         { messageID: `msg_leave_${committed}`, callID: `call_leave_${committed}` },
     )
+    addOrdinaryWorkAfterLeave(h, `committed-leave-work-${committed}`)
     const staged = nextV2FixtureSuffix()
     await h.run(
         "enter_housekeeping",
@@ -1689,6 +1699,7 @@ async function seedVersionedSummaryFixture(
             callID: `call_versions_leave_${suffix}`,
         },
     )
+    addOrdinaryWorkAfterLeave(h, `versions-leave-work-${suffix}`)
     if (options.stagedRewrite !== undefined || options.stagedAppend !== undefined) {
         await h.run(
             "enter_housekeeping",
@@ -4179,7 +4190,7 @@ test("v2 full host context keeps covered entry and failed-then-forced leave boun
     )
     await stageBlock(h, "Covered mixed entry summary.", "m0002", "m0002")
     await h.leave()
-    h.addText("msg_boundary_after", "Ordinary work after the first episode.")
+    h.addText("msg_boundary_after", "Ordinary work after the first episode.", "user")
     await h.run(
         "enter_housekeeping",
         {},
@@ -8575,10 +8586,12 @@ async function seedV2ExpansionCommittedBlock(
         options.endId ?? "m0002",
     )
     await h.leave()
+    addOrdinaryWorkAfterLeave(h, `expansion-first-leave-work-${h.history.length}`)
     if (options.second) {
         await h.enter()
         await stageBlock(h, options.second.summary, options.second.startId, options.second.endId)
         await h.leave()
+        addOrdinaryWorkAfterLeave(h, `expansion-second-leave-work-${h.history.length}`)
     }
     return { h, contextMessages: toV2History(h.history) }
 }
@@ -9463,6 +9476,7 @@ async function seedV2RecallFixture(
         await stageBlock(h, `${prefix}_BLOCK_ONE_SUMMARY`, "m0001", "m0002")
         await stageBlock(h, `${prefix}_BLOCK_TWO_SUMMARY`, "m0004", "m0005")
         await h.leave()
+        addOrdinaryWorkAfterLeave(h, `recall-leave-work-${h.history.length}`)
     }
     return { prefix, h, contextMessages: toV2History(h.history) }
 }

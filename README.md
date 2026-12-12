@@ -62,6 +62,8 @@ The agent's context-maintenance edits are transactional. The agent enters housek
 
 The primary purpose of this transactional design is to preserve prefix-based KV cache reuse. By committing context modifications together rather than incrementally, HyperDCP reduces changes to the preceding conversation history between model requests, helping maintain stable cacheable prefixes.
 
+After a successful leave, another housekeeping pass requires an intervening ordinary non-housekeeping tool execution or a new user message. Assistant text, reasoning, and housekeeping reads do not unlock re-entry.
+
 Ordinary tools are blocked during housekeeping by default. This restriction keeps the housekeeping section focused, so the agen't doesn't drift into task work before leaving the transaction. (configurable via [`housekeeping.allowedTools`](docs/context-reference.md#configuration); OpenCode permissions still apply).
 
 The agent has the same controls you do in the housekeeping mode, so context management can happen mid-task without breaking the observable model:
