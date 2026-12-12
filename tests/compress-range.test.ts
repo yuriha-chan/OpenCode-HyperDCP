@@ -8,6 +8,7 @@ import {
     visibleText,
 } from "./helpers/housekeeping"
 import { createSessionState } from "../lib/state"
+import { normalizeV2History, type V2SessionMessage } from "../lib/v2-session"
 import { buildSearchContext, resolveBoundaryIds } from "../lib/compress/search"
 import {
     applyCompressionCreation,
@@ -142,26 +143,93 @@ test("compress range preserves protected prompt information in draft and committ
     h.assertSessionReads()
 })
 
-test("compress range retains protected user text verbatim when publishing", async (t) => {
-    const h = await createHousekeepingHarness(t, {
-        mode: "range",
-        configure(config) {
-            config.compress.protectUserMessages = true
-        },
-    })
-    await h.enter()
-    await stageBlock(h)
-    assert.match(
-        await h.versions(1, 1),
-        /The following user messages were sent in this conversation verbatim:/,
-    )
-    await h.leave()
-    const context = visibleText(await h.render())
-    assert.match(context, /Investigate the parser boundary\./)
-    assert.match(context, /Parser findings\./)
-    assert.doesNotMatch(context, /The parser accepts an empty record\./)
-    h.assertSessionReads()
-})
+for (const multipart of [false, true]) {
+    for (const enabled of [true, false]) {
+        test(`compress range ${enabled ? "retains" : "does not append"} ${multipart ? "V2 multipart" : "single-part"} user text verbatim when publishing`, async (t) => {
+            const sessionID = `ses_range_user_text_${multipart}_${enabled}`
+            const request = "  Investigate the parser boundary.\nNever publish without review."
+            const skillTexts = ["Report skill instructions.", "Release skill instructions."]
+            const attachment = "\n\nAttached file: constraint.txt\n\nKeep the review gate."
+            const v2Messages: V2SessionMessage[] = [
+                {
+                    id: "request",
+                    type: "user",
+                    text: request,
+                    skills: skillTexts.map((text, index) => ({
+                        id: `skill-${index}`,
+                        name: `Skill ${index}`,
+                        text,
+                    })),
+                    files: [
+                        {
+                            mime: "image/png",
+                            source: { type: "inline" },
+                            data: Buffer.from("NON_TEXT_IMAGE_PAYLOAD").toString("base64"),
+                        },
+                        {
+                            mime: "text/plain",
+                            source: { type: "inline" },
+                            name: "constraint.txt",
+                            data: Buffer.from("Keep the review gate.").toString("base64"),
+                        },
+                    ],
+                },
+            ]
+            const messages = multipart
+                ? normalizeV2History(v2Messages, sessionID)
+                : [ordinaryMessage(sessionID, "request", "user", request)]
+            if (multipart)
+                messages[0]!.parts.splice(
+                    1,
+                    0,
+                    ...ordinaryMessage(sessionID, "blank", "user", " \n").parts,
+                )
+            messages.push(
+                ordinaryMessage(
+                    sessionID,
+                    "finding",
+                    "assistant",
+                    "The parser accepts an empty record.",
+                ),
+            )
+            const original = structuredClone(messages)
+            const h = await createHousekeepingHarness(t, {
+                mode: "range",
+                messages,
+                configure(config) {
+                    config.compress.protectUserMessages = enabled
+                },
+            })
+            await h.enter()
+            await stageBlock(h)
+            const draft = await h.versions(1, 1)
+            await h.leave()
+            const context = visibleText(await h.render())
+            const preserved = multipart ? [...skillTexts, request, attachment] : [request]
+            for (const text of [draft, context]) {
+                if (enabled) {
+                    assert.ok(
+                        text.includes(
+                            "The following user messages were sent in this conversation verbatim:\n" +
+                                preserved.join("\n"),
+                        ),
+                        text,
+                    )
+                } else {
+                    assert.doesNotMatch(text, /The following user messages were sent/)
+                    for (const part of preserved) assert.ok(!text.includes(part))
+                }
+                assert.match(text, /Parser findings\./)
+                assert.doesNotMatch(
+                    text,
+                    /The parser accepts an empty record\.|NON_TEXT_IMAGE_PAYLOAD/,
+                )
+            }
+            assert.deepEqual(h.history.slice(0, original.length), original)
+            h.assertSessionReads()
+        })
+    }
+}
 
 test("compress range batches notifications at leave rather than staging", async (t) => {
     const h = await createHousekeepingHarness(t, {

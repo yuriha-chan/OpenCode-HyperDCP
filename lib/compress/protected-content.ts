@@ -35,7 +35,6 @@ export function appendProtectedUserMessages(
         for (const part of parts) {
             if (part.type === "text" && typeof part.text === "string" && part.text.trim()) {
                 userTexts.push(part.text)
-                break
             }
         }
     }
