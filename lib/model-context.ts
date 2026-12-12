@@ -226,7 +226,7 @@ function stripPart<Part extends MessagePart>(part: Part): Part {
     if (!isRecord(part) || part.type !== "tool-result" || !isRecord(part.result)) {
         return stripTextPart(part)
     }
-    if (part.result.type === "text") {
+    if (part.result.type === "text" || part.result.type === "error") {
         const result = stripText(part.result, "value")
         return result === part.result ? part : { ...part, result }
     }
@@ -415,8 +415,11 @@ export function injectContextMessageIds(
             if (part.type !== "tool-result") return part
             const id = toolPartId(part, "tool-result")
             const tag = id === undefined ? undefined : calls.get(id)
-            if (!tag || part.result.type === "error") return part
-            if (part.result.type === "text" && typeof part.result.value === "string") {
+            if (!tag) return part
+            if (
+                (part.result.type === "text" || part.result.type === "error") &&
+                typeof part.result.value === "string"
+            ) {
                 annotatedCalls.add(id!)
                 return { ...part, result: { ...part.result, value: part.result.value + tag } }
             }

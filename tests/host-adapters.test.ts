@@ -7,6 +7,7 @@ import test, { type TestContext } from "node:test"
 import server from "../index"
 import v2ServerDefinition from "../server"
 import { getSessionFilePath } from "../lib/paths"
+import { formatMessageIdTag } from "../lib/message-ids"
 import type { SkillContext, WithParts } from "../lib/state"
 import { RECALL_COMPRESSED, RECALL_FORMAT_EXTENSION } from "../lib/prompts/recall"
 import { createSkillExecuteAfterHandler } from "../lib/skills"
@@ -1733,32 +1734,112 @@ async function seedVersionedSummaryFixture(
     return toV2History(h.history)
 }
 
-test("v2 message references allocate only selected sources and annotate split tool results", async (t) => {
-    const sessionID = `ses_refs_${randomUUID()}`
-    const h = await createHousekeepingHarness(t, {
-        messages: v2FixtureMessages(`ses_fixture_${randomUUID()}`),
+for (const [variant, result] of [
+    ["text", { type: "text", value: "Read output" }],
+    ["error", { type: "error", value: "Read failed: file not found" }],
+    ["empty error", { type: "error", value: "" }],
+    [
+        "content",
+        {
+            type: "content",
+            value: [
+                { type: "text", text: "Read output" },
+                { type: "file", uri: "file:///preview.png", mime: "image/png" },
+            ],
+        },
+    ],
+] as const) {
+    test(`v2 message references allocate only selected sources and annotate split ${variant} results`, async (t) => {
+        const sessionID = `ses_refs_${randomUUID()}`
+        const h = await createHousekeepingHarness(t, {
+            messages: v2FixtureMessages(`ses_fixture_${randomUUID()}`),
+        })
+        const v2Harness = await createV2Harness(t, {
+            root: h.root,
+            sessionID,
+            contextMessages: toV2History(v2FixtureMessages(sessionID)),
+        })
+        const source = [
+            {
+                id: "msg_source_3",
+                role: "user",
+                content: [{ type: "text", text: "Selected user" }],
+            },
+            {
+                id: "msg_source_4",
+                role: "assistant",
+                content: [
+                    { type: "tool-call", id: "call_refs", name: "read", input: { path: "file" } },
+                ],
+            },
+            {
+                role: "tool",
+                content: [
+                    {
+                        type: "tool-result",
+                        id: "call_refs",
+                        result,
+                    },
+                ],
+            },
+        ]
+        const before = structuredClone(source)
+        const request = { sessionID, messages: source, options: {} }
+        await v2Harness.projectContext(request)
+        assert.match(JSON.stringify(request.messages[0]), /m0001/)
+        assert.match(JSON.stringify(request.messages[2]), /m0002/)
+        const tag = formatMessageIdTag("m0002")
+        assert.deepEqual(request.messages[2].content[0], {
+            ...before[2].content[0],
+            result: {
+                ...result,
+                value:
+                    result.type === "content"
+                        ? [{ type: "text", text: "Read output" + tag }, result.value[1]]
+                        : result.value + tag,
+            },
+        })
+        assert.deepEqual(request.messages[1], source[1])
+        assert.deepEqual(source, before)
+        assert.deepEqual(v2Harness.getContext(), toV2History(v2FixtureMessages(sessionID)))
+        const persisted = JSON.parse(await readFile(getSessionFilePath(sessionID), "utf-8"))
+        assert.doesNotMatch(JSON.stringify(persisted.messageIds), /msg_source_1|msg_source_2/)
+        assert.match(JSON.stringify(persisted.messageIds), /msg_source_3/)
+        const replay = { sessionID, messages: structuredClone(source), options: {} }
+        await v2Harness.projectContext(replay)
+        assert.deepEqual(replay.messages, request.messages)
+        await v2Harness.projectContext(replay)
+        assert.equal(JSON.stringify(replay.messages[2]).match(/m0002/g)?.length, 1)
+        assert.deepEqual(source, before)
     })
+}
+
+test("v2 message references leave unpaired and nontext error results unchanged", async (t) => {
+    const sessionID = `ses_refs_error_boundary_${randomUUID()}`
+    const h = await createHousekeepingHarness(t, { messages: v2FixtureMessages(sessionID) })
     const v2Harness = await createV2Harness(t, {
         root: h.root,
         sessionID,
-        contextMessages: toV2History(v2FixtureMessages(sessionID)),
+        contextMessages: toV2History(h.history),
     })
     const source = [
-        { id: "msg_source_3", role: "user", content: [{ type: "text", text: "Selected user" }] },
         {
             id: "msg_source_4",
             role: "assistant",
-            content: [
-                { type: "tool-call", id: "call_refs", name: "read", input: { path: "file" } },
-            ],
+            content: [{ type: "tool-call", id: "call_structured", name: "read", input: {} }],
         },
         {
             role: "tool",
             content: [
                 {
                     type: "tool-result",
-                    id: "call_refs",
-                    result: { type: "text", value: "Read output" },
+                    id: "call_structured",
+                    result: { type: "error", value: { message: "Read failed", code: "ENOENT" } },
+                },
+                {
+                    type: "tool-result",
+                    id: "call_missing",
+                    result: { type: "error", value: "No uniquely matched source" },
                 },
             ],
         },
@@ -1766,16 +1847,8 @@ test("v2 message references allocate only selected sources and annotate split to
     const before = structuredClone(source)
     const request = { sessionID, messages: source, options: {} }
     await v2Harness.projectContext(request)
-    assert.match(JSON.stringify(request.messages[0]), /m0001/)
-    assert.match(JSON.stringify(request.messages[2]), /m0002/)
-    assert.deepEqual(request.messages[1], source[1])
+    assert.deepEqual(request.messages, before)
     assert.deepEqual(source, before)
-    const persisted = JSON.parse(await readFile(getSessionFilePath(sessionID), "utf-8"))
-    assert.doesNotMatch(JSON.stringify(persisted.messageIds), /msg_source_1|msg_source_2/)
-    assert.match(JSON.stringify(persisted.messageIds), /msg_source_3/)
-    const replay = { sessionID, messages: structuredClone(source), options: {} }
-    await v2Harness.projectContext(replay)
-    assert.deepEqual(replay.messages, request.messages)
 })
 
 for (const compressMode of ["message", "range"] as const) {
