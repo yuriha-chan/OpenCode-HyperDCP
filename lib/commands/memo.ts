@@ -1,5 +1,6 @@
 import type { Logger } from "../logger"
 import type { SessionState, WithParts } from "../state"
+import { saveSessionState } from "../state/persistence"
 import { parseMemo, renderMemo } from "../memo"
 import { getCurrentParams } from "../token-utils"
 import type { CommandSendMessage } from "./output"
@@ -24,6 +25,7 @@ export async function handleMemoCommand(ctx: MemoCommandContext, args: string[])
             housekeeping.edits.push({ kind: "replace-memo", memo: null })
         } else {
             state.memo = null
+            await saveSessionState(state, logger)
         }
         const params = getCurrentParams(state, messages, logger)
         await sendMessage("Memo cleared.", params)
@@ -38,6 +40,7 @@ export async function handleMemoCommand(ctx: MemoCommandContext, args: string[])
             housekeeping.edits.push({ kind: "replace-memo", memo: nextMemo })
         } else {
             state.memo = nextMemo
+            await saveSessionState(state, logger)
         }
         const params = getCurrentParams(state, messages, logger)
         const msg = nextMemo

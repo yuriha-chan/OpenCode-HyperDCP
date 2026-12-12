@@ -18,6 +18,23 @@ function truncateSingleLongLine(text: string): string | null {
     return null
 }
 
+export function truncateToolOutput(output: string, maxChars: number): string {
+    if (!maxChars || maxChars <= 0 || output.length <= maxChars) return output
+
+    const lines = output.split("\n")
+    const totalBytes = Buffer.byteLength(output, "utf-8")
+    const head = output.slice(0, HEAD_CHARS)
+    const tail = output.slice(-TAIL_CHARS)
+    const parts: string[] = [
+        `[Tool output truncated: ${totalBytes.toLocaleString()} bytes, ${lines.length.toLocaleString()} lines, ${output.length.toLocaleString()} chars]\n`,
+        head,
+    ]
+    const singleLineNote = truncateSingleLongLine(output)
+    if (singleLineNote) parts.push("\n\n" + singleLineNote)
+    parts.push("\n...\n", tail)
+    return parts.join("")
+}
+
 export function truncateToolOutputs(config: PluginConfig, messages: WithParts[]): number {
     const maxChars = config.compress.maxToolOutputChars
     if (!maxChars || maxChars <= 0) {
@@ -41,29 +58,9 @@ export function truncateToolOutputs(config: PluginConfig, messages: WithParts[])
             if (typeof toolPart.state?.output !== "string") continue
 
             const output: string = toolPart.state.output
-            if (output.length <= maxChars) continue
-
-            const lines = output.split("\n")
-            const totalBytes = Buffer.byteLength(output, "utf-8")
-
-            const head = output.slice(0, HEAD_CHARS)
-            const tail = output.slice(-TAIL_CHARS)
-
-            const parts_: string[] = []
-            parts_.push(
-                `[Tool output truncated: ${totalBytes.toLocaleString()} bytes, ${lines.length.toLocaleString()} lines, ${output.length.toLocaleString()} chars]\n`,
-            )
-            parts_.push(head)
-
-            const singleLineNote = truncateSingleLongLine(output)
-            if (singleLineNote) {
-                parts_.push("\n\n" + singleLineNote)
-            }
-
-            parts_.push("\n...\n")
-            parts_.push(tail)
-
-            toolPart.state.output = parts_.join("")
+            const truncatedOutput = truncateToolOutput(output, maxChars)
+            if (truncatedOutput === output) continue
+            toolPart.state.output = truncatedOutput
             truncated++
         }
     }

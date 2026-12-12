@@ -1,6 +1,7 @@
 import type { Plugin } from "@opencode/plugin"
 import type { SessionContext } from "@opencode/plugin/promise/session"
 import type { ToolContext as V2ToolContext } from "@opencode/plugin/promise/tool"
+import { randomUUID } from "node:crypto"
 import server from "./index"
 import { buildPriorityMap } from "./lib/messages/priority"
 import { syncCompressionBlockMembership } from "./lib/messages/sync"
@@ -27,6 +28,7 @@ import {
     injectContextSkills,
     projectContextBlocks,
     injectContextSubagents,
+    truncateContextToolOutputs,
 } from "./lib/model-context"
 import { syncSubagentExecutions, v2SubagentObservations } from "./lib/subagents/observations"
 import { renderContextMemo } from "./lib/memo"
@@ -268,6 +270,7 @@ const definition = {
         )
 
         const states = new Map<string, SessionState>()
+        const manualTriggerIds = new WeakMap<SessionState, Set<string>>()
         const stateFor = (sessionID: string): SessionState => {
             let state = states.get(sessionID)
             if (!state) {
@@ -319,6 +322,20 @@ const definition = {
                     messages,
                     config.manualMode.enabled,
                 )
+                const latestUser = v2Messages.findLast((message) => message.type === "user")
+                const triggers = manualTriggerIds.get(state)
+                const triggered = latestUser !== undefined && triggers?.has(latestUser.id)
+                if (latestUser && latestUser.id !== state.prune.messages.lastSeenUserMessageId) {
+                    state.prune.messages.lastSeenUserMessageId = latestUser.id
+                    if (triggered) {
+                        if (state.manualMode !== "compress-pending")
+                            state.preCompressManualMode = state.manualMode
+                        state.manualMode = "compress-pending"
+                    } else if (state.manualMode === "compress-pending") {
+                        state.manualMode = state.preCompressManualMode
+                    }
+                }
+                for (const message of v2Messages) triggers?.delete(message.id)
                 await observeSkillAttachments(
                     { state, logger },
                     preparedSkillAttachments(v2Messages),
@@ -359,6 +376,7 @@ const definition = {
                     history.map(housekeepingHistoryEntry),
                     ownedDisplayOnlyIds,
                 )
+                truncateContextToolOutputs(request, config, messages)
                 const memoAllowed = !(state.isSubAgent && !config.experimental.allowSubAgents)
                 const byId = new Map(messages.map((message) => [message.info.id, message]))
                 const selected = request.messages.flatMap((message) => {
@@ -543,20 +561,36 @@ const definition = {
                             )
                         })
                         if (!result?.generation) return
-                        await session.prompt({
-                            sessionID,
-                            text: result.generation.prompt,
-                            ...(input.prompt.files === undefined
-                                ? {}
-                                : { files: input.prompt.files }),
-                            ...(input.prompt.agents === undefined
-                                ? {}
-                                : { agents: input.prompt.agents }),
-                            ...(input.prompt.skills === undefined
-                                ? {}
-                                : { skills: input.prompt.skills }),
-                            ...(input.delivery === undefined ? {} : { delivery: input.delivery }),
-                        })
+                        // Reserve the host-supported identity before admission can start a model call.
+                        const messageID = `msg_dcp_manual_${randomUUID()}`
+                        let triggers = manualTriggerIds.get(state)
+                        if (!triggers) {
+                            triggers = new Set()
+                            manualTriggerIds.set(state, triggers)
+                        }
+                        triggers.add(messageID)
+                        try {
+                            await session.prompt({
+                                sessionID,
+                                id: messageID,
+                                text: result.generation.prompt,
+                                ...(input.prompt.files === undefined
+                                    ? {}
+                                    : { files: input.prompt.files }),
+                                ...(input.prompt.agents === undefined
+                                    ? {}
+                                    : { agents: input.prompt.agents }),
+                                ...(input.prompt.skills === undefined
+                                    ? {}
+                                    : { skills: input.prompt.skills }),
+                                ...(input.delivery === undefined
+                                    ? {}
+                                    : { delivery: input.delivery }),
+                            })
+                        } catch (error) {
+                            triggers.delete(messageID)
+                            throw error
+                        }
                     },
                 })
             })

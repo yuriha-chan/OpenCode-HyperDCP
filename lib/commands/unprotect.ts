@@ -1,5 +1,6 @@
 import type { Logger } from "../logger"
 import type { SessionState, WithParts } from "../state"
+import { saveSessionState } from "../state/persistence"
 import { parseMessageRef } from "../message-ids"
 import { getCurrentParams } from "../token-utils"
 import type { CommandSendMessage } from "./output"
@@ -79,5 +80,6 @@ export async function handleUnprotectCommand(ctx: UnprotectCommandContext): Prom
     }
 
     state.protectedRefs.delete(formattedRef)
+    if (!state.housekeeping) await saveSessionState(state, logger)
     await sendMessage(`Unprotected message ${formattedRef}. It can now be compressed.`, params)
 }

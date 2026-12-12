@@ -1,5 +1,6 @@
 import type { Logger } from "../logger"
 import type { SessionState, WithParts } from "../state"
+import { saveSessionState } from "../state/persistence"
 import { parseBlockRef } from "../message-ids"
 import { getCurrentParams } from "../token-utils"
 import { truncate } from "../ui/utils"
@@ -132,6 +133,7 @@ export async function handleToggleCommand(ctx: ToggleCommandContext): Promise<vo
         })
     } else {
         block.activeVersionIndex = newIndex
+        await saveSessionState(state, logger)
     }
 
     await sendMessage(

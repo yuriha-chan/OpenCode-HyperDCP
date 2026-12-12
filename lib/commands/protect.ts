@@ -1,5 +1,6 @@
 import type { Logger } from "../logger"
 import type { SessionState, WithParts } from "../state"
+import { saveSessionState } from "../state/persistence"
 import { parseMessageRef } from "../message-ids"
 import { getCurrentParams } from "../token-utils"
 import type { CommandSendMessage } from "./output"
@@ -84,6 +85,7 @@ export async function handleProtectCommand(ctx: ProtectCommandContext): Promise<
     }
 
     state.protectedRefs.add(formattedRef)
+    if (!state.housekeeping) await saveSessionState(state, logger)
     await sendMessage(
         `Protected message ${formattedRef}. It will be excluded from compression.`,
         params,

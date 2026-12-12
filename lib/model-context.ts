@@ -17,6 +17,7 @@ import type { RuntimePrompts } from "./prompts/store"
 import type { CompressionBlock } from "./state/types"
 import { selectProtectedSubagents, renderProtectedSubagents } from "./subagents/protection"
 import { housekeepingHistoryEntry } from "./housekeeping/episodes"
+import { truncateToolOutput } from "./messages/truncate-tools"
 
 export function injectContextSubagents(
     request: ModelContextRequest,
@@ -317,6 +318,56 @@ export function prepareModelContext(
     const existing = request.options.stop ?? []
     const missing = DCP_TAG_STOPS.filter((stop) => !existing.includes(stop))
     if (missing.length > 0) request.options.stop = [...existing, ...missing]
+}
+
+export function truncateContextToolOutputs(
+    request: ModelContextRequest,
+    config: PluginConfig,
+    sources: WithParts[],
+): void {
+    const maxChars = config.compress.maxToolOutputChars
+    if (!maxChars || maxChars <= 0) return
+    const exemptCalls = new Set<string>()
+    for (const message of sources) {
+        for (const part of message.parts) {
+            if (
+                part.type === "tool" &&
+                part.state.status === "completed" &&
+                (part.tool === "enter_housekeeping" ||
+                    part.tool === "leave_housekeeping" ||
+                    part.state.title === "Housekeeping entry" ||
+                    part.state.title === "Housekeeping receipt")
+            ) {
+                exemptCalls.add(part.callID)
+            }
+        }
+    }
+    request.messages = request.messages.map((message) =>
+        mapMessageParts(message, (part) => {
+            if (part.type !== "tool-result" || exemptCalls.has(part.id)) return part
+            const result = part.result
+            if (result.type === "text" && typeof result.value === "string") {
+                const value = truncateToolOutput(result.value, maxChars)
+                return value === result.value ? part : { ...part, result: { ...result, value } }
+            }
+            if (result.type !== "content") return part
+            const output = result.value
+                .filter((item) => item.type === "text")
+                .map((item) => item.text)
+                .join("")
+            const text = truncateToolOutput(output, maxChars)
+            if (text === output) return part
+            // Match V1's combined textual output while retaining every nontext payload.
+            let inserted = false
+            const value = result.value.flatMap<(typeof result.value)[number]>((item) => {
+                if (item.type !== "text") return [item]
+                if (inserted) return []
+                inserted = true
+                return [{ ...item, text }]
+            })
+            return { ...part, result: { ...result, value } }
+        }),
+    )
 }
 
 export function projectContextBlocks(
