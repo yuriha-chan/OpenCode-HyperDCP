@@ -10,6 +10,7 @@ import { createSessionState, type WithParts } from "../lib/state"
 import type { CompressionBlock } from "../lib/state/types"
 import type { PluginConfig } from "../lib/config"
 import { Logger } from "../lib/logger"
+import { createHousekeepingHarness, stageBlock, visibleText } from "./helpers/housekeeping"
 
 const testDataHome = join(tmpdir(), `opencode-dcp-edit-file-tests-${process.pid}`)
 const testConfigHome = join(tmpdir(), `opencode-dcp-edit-file-config-tests-${process.pid}`)
@@ -133,30 +134,98 @@ function writeTempFile(content: string): string {
     return path
 }
 
-test("/dcp edit-file applies file content as a new active version", async () => {
-    const sessionID = `ses_edit_file_apply_${Date.now()}`
-    const state = createSessionState()
-    state.sessionId = sessionID
-    const block = seedBlock(state)
-    const logger = new Logger(false)
-    const { client, ignoredMessages } = makeClient()
-    const path = writeTempFile(wrapCompressedSummary(99, "Brand new summary\nsecond line", "m0099"))
+for (const scenario of [
+    { name: "outside housekeeping", housekeeping: false },
+    { name: "inside housekeeping without an earlier buffer", housekeeping: true },
+    { name: "inside housekeeping replacing an earlier buffer", housekeeping: true, prior: true },
+    { name: "inside housekeeping followed by append", housekeeping: true, append: true },
+    {
+        name: "inside housekeeping replacing an earlier buffer then appending",
+        housekeeping: true,
+        prior: true,
+        append: true,
+    },
+    {
+        name: "inside housekeeping with repeated file replacement",
+        housekeeping: true,
+        repeat: true,
+    },
+]) {
+    test(`/dcp edit-file publishes one new version ${scenario.name}`, async (t) => {
+        const h = await createHousekeepingHarness(t)
+        await h.enter()
+        await stageBlock(h)
+        await h.leave()
+        if (scenario.housekeeping) {
+            h.addText("file-edit-user", "Revise the parser summary.", "user")
+            await h.enter()
+            if (scenario.prior) {
+                await h.run("edit_summary", {
+                    blockId: 1,
+                    oldString: "Parser findings.",
+                    newString: "Stale buffered summary.",
+                })
+            }
+        }
+        const path = join(h.root, "summary.md")
+        let expected = "Brand new summary\nsecond line"
+        writeFileSync(path, wrapCompressedSummary(99, expected, "m0099"), "utf-8")
+        const callsBefore = h.client.session.prompt.mock.callCount()
 
-    await handleEditFileCommand({
-        sendMessage: ignoredSender(client, sessionID),
-        state,
-        logger,
-        sessionId: sessionID,
-        messages: buildMessages(sessionID),
-        args: ["1", path],
+        await h.command(`edit-file 1 ${path}`)
+
+        assert.equal(h.client.session.prompt.mock.callCount(), callsBefore + 1)
+        const body = h.client.session.prompt.mock.calls.at(-1)!.arguments[0].body as {
+            parts: Array<{ text: string; ignored: boolean }>
+        }
+        assert.equal(body.parts[0].ignored, true)
+        if (scenario.housekeeping) {
+            if (scenario.repeat) {
+                expected = "Replacement file summary."
+                writeFileSync(path, expected, "utf-8")
+                await h.command(`edit-file 1 ${path}`)
+            }
+            if (scenario.append) {
+                const addition = "\nAppended detail."
+                await h.run("append_summary", { blockId: 1, text: addition })
+                expected += addition
+            }
+            const draft = await h.versions()
+            assert.match(draft, /1 version\(s\) available:/)
+            assert.match(draft, /Pending edit buffer/)
+            assert.ok(draft.includes(expected))
+            assert.doesNotMatch(draft, /Stale buffered summary/)
+            const summaries = (await h.render())
+                .flatMap((message) => message.parts)
+                .filter(
+                    (part) =>
+                        part.type === "text" &&
+                        part.text.startsWith("[Compressed conversation section]"),
+                )
+            assert.equal(summaries.length, 1)
+            const beforeCommit = summaries[0].type === "text" ? summaries[0].text : ""
+            assert.match(beforeCommit, /Parser findings\./)
+            assert.ok(!beforeCommit.includes(expected))
+            assert.match(body.parts[0].text, /buffer.*updated/i)
+            assert.doesNotMatch(body.parts[0].text, /now active/i)
+
+            await h.leave({ force: true })
+        } else {
+            assert.match(body.parts[0].text, /v2 now active/i)
+        }
+
+        const published = await h.versions()
+        assert.match(published, /2 version\(s\) available:/)
+        assert.match(published, /Active version: v2/)
+        assert.doesNotMatch(published, /Pending edit buffer/)
+        assert.ok((await h.versions(1, 2)).endsWith(`\n\n${expected}`))
+        assert.ok(visibleText(await h.render()).includes(expected))
+        await h.restart()
+        assert.equal(await h.versions(), published)
+        assert.ok((await h.versions(1, 2)).endsWith(`\n\n${expected}`))
+        h.assertSessionReads()
     })
-
-    assert.equal(block.summaryVersions.length, 1)
-    assert.equal(block.summaryVersions[0], "Brand new summary\nsecond line")
-    assert.equal(block.activeVersionIndex, 2)
-    const output = ignoredMessages.pop() || ""
-    assert.match(output, /v2/i)
-})
+}
 
 test("/dcp edit-file appends on top of existing versions", async () => {
     const sessionID = `ses_edit_file_append_${Date.now()}`

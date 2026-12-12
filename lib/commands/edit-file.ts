@@ -61,12 +61,10 @@ export async function handleEditFileCommand(ctx: EditFileCommandContext): Promis
         return
     }
 
-    let versionIndex: number
+    let versionIndex: number | undefined
     if (housekeeping) {
-        const versions = Array.isArray(block.summaryVersions) ? block.summaryVersions : []
-        versionIndex = versions.length + 2
         housekeeping.edits.push({
-            kind: "add-summary-version",
+            kind: "replace-summary",
             blockId: targetBlockId,
             document: trimmed,
         })
@@ -83,7 +81,9 @@ export async function handleEditFileCommand(ctx: EditFileCommandContext): Promis
     }
 
     await sendMessage(
-        `Updated compression ${targetBlockId} summary (v${versionIndex} now active).`,
+        housekeeping
+            ? `Compression ${targetBlockId} summary buffer updated and staged until leave_housekeeping.`
+            : `Updated compression ${targetBlockId} summary (v${versionIndex} now active).`,
         params,
     )
 
