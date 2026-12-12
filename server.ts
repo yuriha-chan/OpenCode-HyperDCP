@@ -152,7 +152,7 @@ function memoTopicJsonSchema(depth = 1): Record<string, unknown> {
     }
     properties.topics = {
         type: "array",
-        items: depth < 6 ? memoTopicJsonSchema(depth + 1) : false,
+        items: depth < 3 ? memoTopicJsonSchema(depth + 1) : false,
         description: "Nested topics; omitted means empty",
     }
     return { type: "object", properties, required: ["topicTitle"], additionalProperties: false }

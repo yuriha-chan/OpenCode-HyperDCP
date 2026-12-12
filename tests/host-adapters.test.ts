@@ -2763,13 +2763,13 @@ test("v2 setup registers housekeeping definitions with v2 schemas and codemode d
     while (topicSchema?.properties?.topicTitle) {
         assert.ok(topicSchema.required.includes("topicTitle"))
         topicDepth += 1
-        if (topicDepth === 6) {
+        if (topicDepth === 3) {
             assert.equal(topicSchema.properties.topics.type, "array")
             assert.equal(topicSchema.properties.topics.items, false)
         }
         topicSchema = topicSchema.properties.topics?.items
     }
-    assert.equal(topicDepth, 6, "memo topics must remain available to six levels")
+    assert.equal(topicDepth, 3, "memo tool interface must expose three topic levels")
 
     const leave = v2Harness.requiredTool("leave_housekeeping")
     assert.equal(leave.input.properties.force.type, "boolean")

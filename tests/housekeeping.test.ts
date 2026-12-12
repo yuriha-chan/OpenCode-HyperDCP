@@ -841,7 +841,7 @@ test("edit_memo requires entry even for an otherwise valid empty-memo insertion"
     assert.equal(await h.readMemo(), "(memo is empty)")
 })
 
-test("edit_memo public input schema accepts six topic levels, sixth-level strings, and root text arrays", async (t) => {
+test("edit_memo public input schema exposes three topic levels without limiting runtime memo depth", async (t) => {
     const h = await createHousekeepingHarness(t)
     const editMemo = createEditMemoTool(h.ctx)
     const schema = tool.schema.object(editMemo.args)
@@ -857,12 +857,12 @@ test("edit_memo public input schema accepts six topic levels, sixth-level string
         }
         return topics
     }
-    const sixTopics = {
+    const threeTopics = {
         action: "append",
         textItems: ["root one", "root two"],
-        topics: nestedTopics(6, ["leaf string"]),
+        topics: nestedTopics(3, ["leaf string"]),
     }
-    assert.deepEqual(schema.parse(sixTopics), sixTopics)
+    assert.deepEqual(schema.parse(threeTopics), threeTopics)
     assert.deepEqual(schema.parse({ action: "append", textItems: ["root string"] }), {
         action: "append",
         textItems: ["root string"],
@@ -877,7 +877,10 @@ test("edit_memo public input schema accepts six topic levels, sixth-level string
             topics: [{ topicTitle: "Shallow", textItems: ["topic string"] }],
         },
     )
-    assert.throws(() => schema.parse({ action: "append", topics: nestedTopics(7, ["too deep"]) }))
+    assert.throws(() => schema.parse({ action: "append", topics: nestedTopics(4, ["too deep"]) }))
+    await h.enter()
+    await h.run("edit_memo", { action: "append", topics: nestedTopics(6, ["runtime leaf"]) })
+    assert.match(await h.readMemo(), /###### Level 6\nruntime leaf/)
     const wrongShapes: unknown[] = [
         { action: "append", textItems: "not an array" },
         { action: "append", textItems: [1] },

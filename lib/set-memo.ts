@@ -30,18 +30,19 @@ Examples:
 
 const textItemsSchema = tool.schema.array(tool.schema.string())
 
-function memoTopicSchema(depth = 1): ReturnType<typeof tool.schema.object> {
+function memoTopicSchema(depth = 1, maxDepth = 6): ReturnType<typeof tool.schema.object> {
     return tool.schema.object({
         topicTitle: tool.schema.string().describe("Topic title without slashes"),
         textItems: textItemsSchema.optional().describe("Text items, without bullet markers"),
         topics: tool.schema
-            .array(depth >= 6 ? tool.schema.never() : memoTopicSchema(depth + 1))
+            .array(depth >= maxDepth ? tool.schema.never() : memoTopicSchema(depth + 1, maxDepth))
             .optional()
             .describe("Nested topics; omitted means empty"),
     })
 }
 
 const topicsSchema = tool.schema.array(memoTopicSchema())
+const interfaceTopicsSchema = tool.schema.array(memoTopicSchema(1, 3))
 
 function topicContent(topic: TopicInput): MemoContent {
     return {
@@ -143,7 +144,7 @@ export function createEditMemoTool(ctx: ToolContext): ReturnType<typeof tool> {
             textItems: textItemsSchema
                 .optional()
                 .describe("Text items to append, without bullet markers; omitted means empty"),
-            topics: topicsSchema
+            topics: interfaceTopicsSchema
                 .optional()
                 .describe("Topics to append in submitted order; omitted means empty"),
             path: tool.schema
