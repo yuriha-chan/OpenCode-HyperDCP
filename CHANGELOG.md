@@ -3,6 +3,47 @@
 All notable changes to OpenCode-HyperDCP are documented here. This project follows
 [Semantic Versioning](https://semver.org/).
 
+## [102.1.0]
+
+### Added
+
+- Optional `role: "user" | "assistant"` filtering for `recall_compressed` searches.
+  Tool outputs are searched as part of their assistant messages.
+- OpenCode v2 prepared skill attachments are recognized in conversation history and
+  recorded as loaded skills, without reloading an already observed attachment.
+
+### Changed
+
+- Summary guidance emphasizes reusable knowledge and forward value rather than
+  chronological activity reports. Manual compression prompts delegate the workflow
+  to housekeeping entry guidance.
+- The `edit_memo` tool exposes up to three nested topic levels per call, while memo
+  documents retain support for six levels.
+- `/dcp edit-file` during housekeeping replaces the pending summary buffer.
+  Subsequent appends use the file text, and successful leave publishes one final
+  version. Outside housekeeping, file edits still save a new active version
+  immediately.
+
+### Fixed
+
+- Compression preserves recorded housekeeping entry and leave boundaries, including
+  split tool results, without retaining unrelated compressed message content.
+- Housekeeping guidance counts uncovered messages rather than all source messages.
+  After successful leave, re-entry requires an ordinary non-housekeeping tool
+  execution or a new user message.
+- V2 string-valued tool errors receive message-reference labels, with cleanup
+  preventing duplicate labels on replay.
+- Range compression with user-message protection preserves all nonempty text parts
+  in order, including user requests following prepared skill text.
+- V2 manual compression authorization expires on the next ordinary user turn while
+  preserving authorization for the command-generated pass, including queued prompts.
+- V2 honors `compress.maxToolOutputChars` for successful textual tool results without
+  changing stored history, errors, file payloads, or housekeeping entry and receipt
+  output.
+- Manual memo set/clear, summary toggle, and message protect/unprotect commands save
+  their changes outside housekeeping so they survive session restart.
+- V1 auto-update discovers the HyperDCP package using its current npm package name.
+
 ## [102.0.1]
 
 ### Fixed
