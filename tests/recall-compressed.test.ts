@@ -2,6 +2,7 @@ import "./helpers/storage-env"
 import assert from "node:assert/strict"
 import test, { type TestContext } from "node:test"
 import { normalizeV2History } from "../lib/v2-session"
+import { createRecallCompressedTool } from "../lib/recall"
 import {
     addOrdinaryWorkAfterLeave,
     createHousekeepingHarness,
@@ -538,6 +539,11 @@ test("recall get returns uncompressed ordinary messages outside housekeeping", a
 
 test("recall search finds matching original text across committed blocks", async (t) => {
     const h = await createRecallHarness(t)
+    const roleSchema = createRecallCompressedTool(h.ctx).args.role
+    assert.ok(roleSchema, "V1 must expose the role option")
+    for (const value of [undefined, "user", "assistant"])
+        assert.equal(roleSchema.safeParse(value).success, true)
+    assert.equal(roleSchema.safeParse("tool").success, false)
     await h.enter()
     await stageMessages(h, ["m0001", "m0002", "m0004", "m0005"])
     await h.leave()
@@ -546,6 +552,22 @@ test("recall search finds matching original text across committed blocks", async
     assert.match(result, /token\.ts/)
     assert.match(result, /2 match/)
     assert.doesNotMatch(result, /database|pool size|Condensed source/i)
+    for (const role of ["user", "assistant"] as const) {
+        const filtered = await h.run("recall_compressed", {
+            action: "search",
+            query: "token",
+            role,
+        })
+        assert.match(filtered, /Found 1 match/)
+        assert.match(filtered, new RegExp(`\\(${role},`))
+        assert.doesNotMatch(filtered, role === "user" ? /token\.ts/ : /tokens expire too early/)
+    }
+    const noMatch = await h.run("recall_compressed", {
+        action: "search",
+        query: "token\\.ts",
+        role: "user",
+    })
+    assert.match(noMatch, /No matches found/)
     h.assertSessionReads()
 })
 

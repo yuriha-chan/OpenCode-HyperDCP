@@ -22,6 +22,7 @@ THE FORMAT OF RECALL_COMPRESSED
   messageIdStart?: string,      // For "get" / "search": message range start (e.g. "m0005")
   messageIdEnd?: string,        // For "get" / "search": message range end
   query?: string,               // For "search": text or regex to find
+  role?: "user" | "assistant",  // For "search": filter by message author (optional)
   blockIdStart?: number,        // Scope search to block range start
   blockIdEnd?: number,          // Scope search to block range end
 }

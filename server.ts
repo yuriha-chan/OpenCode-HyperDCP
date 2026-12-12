@@ -216,6 +216,12 @@ const RECALL_COMPRESSED_INPUT_SCHEMA = {
             type: "string",
             description: "Text or regex pattern to search for (required for 'search')",
         },
+        role: {
+            type: "string",
+            enum: ["user", "assistant"],
+            description:
+                "Filter 'search' by message author; tool outputs belong to assistant messages",
+        },
         blockIdStart: {
             type: "number",
             description: "Scope 'search' to messages from this block ID (inclusive)",

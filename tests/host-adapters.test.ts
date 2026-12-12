@@ -9534,8 +9534,11 @@ test("v2 recall_compressed registers the shared schema, runtime description, cod
         "messageIdEnd",
         "messageIdStart",
         "query",
+        "role",
     ])
     assert.deepEqual(definition.input?.properties?.action?.enum, ["get", "search"])
+    assert.deepEqual(definition.input?.properties?.role?.enum, ["user", "assistant"])
+    assert.equal(definition.input?.properties?.role?.type, "string")
     for (const key of ["blockId", "blockIdStart", "blockIdEnd"])
         assert.equal(definition.input?.properties?.[key]?.type, "number", key)
     for (const key of ["messageId", "messageIdStart", "messageIdEnd", "query"])
@@ -9610,6 +9613,20 @@ test("v2 recall_compressed retrieves and searches v2 tool text content", async (
     assert.match(search, /Found 1 match/)
     assert.match(search, /RECALL_TOOL_OUTPUT/)
     assert.doesNotMatch(search, /RECALL_USER_TEXT|RECALL_OUTSIDE_MARKER/)
+    const assistantSearch = await v2Harness.execute("recall_compressed", {
+        action: "search",
+        query: "TOOL_OUTPUT",
+        blockId: 2,
+        role: "assistant",
+    })
+    assert.match(assistantSearch, /Found 1 match/)
+    const userSearch = await v2Harness.execute("recall_compressed", {
+        action: "search",
+        query: "TOOL_OUTPUT",
+        blockId: 2,
+        role: "user",
+    })
+    assert.match(userSearch, /No matches found/)
 })
 
 test("v2 recall_compressed returns inclusive message ranges in original order", async (t) => {

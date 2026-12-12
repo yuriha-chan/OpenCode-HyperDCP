@@ -22,6 +22,7 @@ export interface RecallCompressedInput {
     messageIdStart?: string
     messageIdEnd?: string
     query?: string
+    role?: "user" | "assistant"
     blockIdStart?: number
     blockIdEnd?: number
 }
@@ -54,6 +55,12 @@ function buildSchema() {
             .string()
             .optional()
             .describe("Text or regex pattern to search for (required for 'search')"),
+        role: tool.schema
+            .enum(["user", "assistant"])
+            .optional()
+            .describe(
+                "Filter 'search' by message author; tool outputs belong to assistant messages",
+            ),
         blockIdStart: tool.schema
             .number()
             .optional()
@@ -170,6 +177,7 @@ function searchMessages(
     messageIds: Set<string>,
     query: string,
     byRawId: Map<string, string>,
+    role?: RecallCompressedInput["role"],
 ): string {
     let pattern: RegExp
     try {
@@ -181,6 +189,7 @@ function searchMessages(
 
     for (const msg of messages) {
         if (!messageIds.has(msg.info.id)) continue
+        if (role !== undefined && msg.info.role !== role) continue
 
         const textParts: string[] = []
         for (const part of Array.isArray(msg.parts) ? msg.parts : []) {
@@ -394,5 +403,5 @@ function handleSearch(
         return "No messages to search."
     }
 
-    return searchMessages(messages, new Set(targetIds), input.query, messageIds.byRawId)
+    return searchMessages(messages, new Set(targetIds), input.query, messageIds.byRawId, input.role)
 }
