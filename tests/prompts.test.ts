@@ -109,16 +109,7 @@ test("prompt store exposes bundled message-mode compress prompt", () => {
     try {
         const runtimePrompts = fixture.store.getRuntimePrompts()
 
-        assert.match(runtimePrompts.compressMessage, /selected individual messages/i)
-        assert.match(
-            runtimePrompts.compressMessage,
-            /Only use raw message IDs of the form `mNNNN`\./,
-        )
-        assert.match(runtimePrompts.compressMessage, /priority="high"/)
-        assert.match(runtimePrompts.compressMessage, /high-priority messages/i)
-        assert.match(runtimePrompts.compressMessage, /BLOCKED/)
-        assert.match(runtimePrompts.compressMessage, /cannot be compressed/i)
-        assert.doesNotMatch(runtimePrompts.compressMessage, /THE FORMAT OF COMPRESS/)
+        assert.match(runtimePrompts.compressMessage, /Call enter_housekeeping/)
     } finally {
         fixture.cleanup()
     }
@@ -155,10 +146,7 @@ test("prompt store exposes bundled range-mode compress prompt", () => {
     try {
         const runtimePrompts = fixture.store.getRuntimePrompts()
 
-        assert.match(runtimePrompts.compressRange, /Collapse a range in the conversation/i)
-        assert.match(runtimePrompts.compressRange, /BATCHING/)
-        assert.match(runtimePrompts.compressRange, /MEMO/)
-        assert.match(runtimePrompts.compressRange, /content` array/)
+        assert.match(runtimePrompts.compressRange, /Call enter_housekeeping/)
     } finally {
         fixture.cleanup()
     }

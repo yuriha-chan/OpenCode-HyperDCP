@@ -10294,7 +10294,7 @@ test("v2 server commands compress generation prompts with supplied focus and del
     assert.equal(v2Harness.prompt.mock.callCount(), 1)
     const call = v2Harness.prompt.mock.calls[0]?.arguments[0] as any
     assert.equal(call.sessionID, sessionID)
-    assert.match(call.text, /COMPRESS FLOW/)
+    assert.match(call.text, /Call enter_housekeeping/)
     assert.match(call.text, /Additional user focus:\ninspect parser boundary/)
     assert.equal(call.delivery, "queue")
     assert.deepEqual(call.files, files)
